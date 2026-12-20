@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Fixture: Sea level rise</title>
+  <style>
+    body { font: 16px/1.5 system-ui, sans-serif; margin: 24px; width: 900px; }
+    .dark { background: #111; color: #eee; padding: 4px 8px; }
+  </style>
+</head>
+<body>
+  <h1>Sea level rise</h1>
+  <p id="p1">Sea levels rose 3.7 mm per year between 2006 and 2018.</p>
+  <p id="p2">Warming oceans <b>expand</b>, and melting ice adds water.</p>
+  <ul id="list"><li id="li1">Thermal expansion</li><li id="li2">Glacier melt</li></ul>
+  <p id="dupA">Before A: The same sentence appears twice. After A.</p>
+  <p id="dupB">Before B: The same sentence appears twice. After B.</p>
+  <div class="dark"><p id="dark">Dark section paragraph for contrast.</p></div>
+  <p><textarea id="field" cols="40" rows="2">Text inside a form field.</textarea></p>
+  <div id="host"></div>
+  <p>Same-origin frame:</p>
+  <iframe id="same" src="/frame.html" width="600" height="70"></iframe>
+  <p>Cross-origin frame:</p>
+  <iframe id="cross" width="600" height="70"></iframe>
+  <p><a href="/sample.pdf">Sample PDF</a></p>
+  <script>
+    const shadow = document.getElementById('host').attachShadow({ mode: 'open' });
+    shadow.innerHTML = '<p id="shadowP">Shadow text inside a web component.</p>';
+    // Same port, other hostname = other origin.
+    const otherHost = location.hostname === 'localhost' ? '127.0.0.1' : 'localhost';
+    document.getElementById('cross').src = `http://${otherHost}:${location.port}/frame.html`;
+    // Simulates a framework re-render: same text, new node.
+    window.rerender = () => {
+      const p = document.getElementById('p1');
+      p.replaceChildren(document.createTextNode(p.textContent));
+    };
+  </script>
+</body>
+</html>

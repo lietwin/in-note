@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>in-note</title>
+  <link rel="stylesheet" href="panel.css">
+</head>
+<body>
+  <header class="sticky-head">
+    <strong>Spike notepad</strong>
+    <span class="time" id="time"></span>
+  </header>
+  <textarea id="notepad" spellcheck="true" placeholder="Type, or send clips from a page…"></textarea>
+  <section>
+    <h2>Diagnostics <button id="check-warnings">Check install warnings</button> <button id="clear">Clear log</button></h2>
+    <p id="warnings"></p>
+    <ol id="diag"></ol>
+  </section>
+  <script type="module" src="panel.js"></script>
+</body>
+</html>

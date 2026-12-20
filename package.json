@@ -1,0 +1,10 @@
+{
+  "name": "in-note",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test \"tests/*.js\"",
+    "spike:browser": "node spike/check-in-chrome.mjs",
+    "spike:serve": "node spike/serve-fixtures.mjs"
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "in-note (spike)",
+  "version": "0.0.1",
+  "description": "Spike build: tests the risky Chrome APIs from SPEC.md section 11.",
+  "minimum_chrome_version": "116",
+  "incognito": "not_allowed",
+  "permissions": ["sidePanel", "storage", "unlimitedStorage", "contextMenus", "activeTab", "scripting"],
+  "background": { "service_worker": "background.js", "type": "module" },
+  "side_panel": { "default_path": "panel.html" },
+  "action": { "default_title": "Open in-note" },
+  "commands": {
+    "_execute_action": { "suggested_key": { "default": "Alt+Shift+N" } },
+    "highlight": { "suggested_key": { "default": "Alt+Shift+H" }, "description": "Highlight selection" },
+    "copy": { "suggested_key": { "default": "Alt+Shift+C" }, "description": "Copy selection to notepad" },
+    "cite": { "suggested_key": { "default": "Alt+Shift+X" }, "description": "Cite selection to notepad" }
+  }
+}
