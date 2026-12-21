@@ -5,6 +5,7 @@ import { COLORS, displayTitle, reconcile, sortByEdited, appendClip } from './lib
 import { clipSeparator } from './lib/text.js';
 import { formatFullTime, formatHeaderTime, systemTimeZone } from './lib/time.js';
 import { combinedFilename, combinedMarkdown, notepadFilename, notepadMarkdown } from './lib/export.js';
+import { parseNotes } from './lib/render.js';
 
 const SAVE_DELAY_MS = 400;
 const UNDO_MS = 10_000;
@@ -27,6 +28,9 @@ const el = {
   snackbar: $('snackbar'),
   snackText: $('snack-text'),
   notice: $('notice'),
+  reader: $('reader'),
+  readButton: $('btn-read'),
+  editButton: $('btn-edit'),
 };
 
 const notepads = new Map();
@@ -65,6 +69,12 @@ function guard(task) {
 
 /** Appends text at the end through the editing pipeline, so Cmd+Z undoes it and the caret stays. */
 export function insertAtEnd(textarea, text) {
+  if (viewMode === 'read') {
+    // The editor is hidden and can't take focus: append directly (nothing to undo in Read mode)
+    // rather than letting insertText land in whatever element has focus.
+    textarea.value += text;
+    return true;
+  }
   const hadFocus = document.activeElement === textarea;
   const { selectionStart, selectionEnd, scrollTop } = textarea;
   const atBottom = textarea.scrollTop + textarea.clientHeight >= textarea.scrollHeight - 4;
@@ -90,6 +100,7 @@ function loadEditor(notepad) {
   clearTimeout(saveTimer);
   el.notepad.value = notepad.body;
   Object.assign(sync, { id: notepad.id, baseRev: notepad.rev, baseBody: notepad.body, inflight: new Map() });
+  scheduleRender();
 }
 
 function applyRemote(notepad) {
@@ -110,6 +121,7 @@ function applyRemote(notepad) {
   sync.baseRev = notepad.rev;
   sync.baseBody = notepad.body;
   if (el.notepad.value !== sync.baseBody) scheduleSave();
+  scheduleRender();
 }
 
 function scheduleSave() {
@@ -166,8 +178,11 @@ function firstLine(body) {
 function renderHeader() {
   const active = notepads.get(activeId);
   const hasActive = Boolean(active && !active.deletedAt);
-  el.notepad.hidden = !hasActive;
+  el.notepad.hidden = !hasActive || viewMode === 'read';
+  el.reader.hidden = !hasActive || viewMode !== 'read';
   el.empty.hidden = hasActive;
+  el.readButton.setAttribute('aria-pressed', String(viewMode === 'read'));
+  el.editButton.setAttribute('aria-pressed', String(viewMode === 'edit'));
   el.noteView.querySelector('.actions').hidden = !hasActive;
   el.title.disabled = !hasActive;
   if (!hasActive) {
@@ -291,6 +306,136 @@ function showUndo(text, undo) {
 }
 
 // ---------------------------------------------------------------------------------------
+// Read view (SPEC D15). Elements are built from the parsed tree with textContent only:
+// never innerHTML, so text that came from a page can't become markup (risk R1).
+
+const VIEW_MODE_KEY = 'in-note:view-mode';
+const RENDER_DELAY_MS = 100;
+let viewMode = localStorage.getItem(VIEW_MODE_KEY) === 'read' ? 'read' : 'edit';
+let renderTimer = null;
+
+function inlineNodes(nodes) {
+  return nodes.map((node) => {
+    if (node.type === 'text') return document.createTextNode(node.text);
+    if (node.type === 'code') {
+      const code = document.createElement('code');
+      code.textContent = node.text;
+      return code;
+    }
+    if (node.type === 'link') {
+      const a = document.createElement('a');
+      a.href = node.href;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.title = node.href;
+      a.append(...inlineNodes(node.children));
+      return a;
+    }
+    const tag = { strong: 'strong', em: 'em', mark: 'mark' }[node.type];
+    if (!tag) throw new Error(`Read view: unknown inline node "${node.type}"`);
+    const element = document.createElement(tag);
+    element.append(...inlineNodes(node.children));
+    return element;
+  });
+}
+
+function linesElement(tag, lines) {
+  const element = document.createElement(tag);
+  lines.forEach((line, index) => {
+    if (index > 0) element.append(document.createElement('br'));
+    element.append(...inlineNodes(line));
+  });
+  return element;
+}
+
+function blockElement(block) {
+  switch (block.type) {
+    case 'heading': {
+      const heading = document.createElement(`h${block.level}`);
+      heading.append(...inlineNodes(block.children));
+      return heading;
+    }
+    case 'paragraph':
+      return linesElement('p', block.lines);
+    case 'quote': {
+      const figure = document.createElement('figure');
+      figure.className = 'clip';
+      const quote = document.createElement('blockquote');
+      quote.append(...block.paragraphs.map((lines) => linesElement('p', lines)));
+      figure.append(quote);
+      if (block.source) {
+        const caption = document.createElement('figcaption');
+        caption.append('— ');
+        if (block.source.href) {
+          const a = document.createElement('a');
+          a.href = block.source.href;
+          a.target = '_blank';
+          a.rel = 'noopener noreferrer';
+          a.title = block.source.href;
+          a.textContent = `${block.source.label} ↗`;
+          caption.append(a);
+        } else {
+          caption.append(block.source.label);
+        }
+        figure.append(caption);
+      }
+      return figure;
+    }
+    case 'list': {
+      const list = document.createElement(block.ordered ? 'ol' : 'ul');
+      if (block.ordered && block.start !== 1) list.start = block.start;
+      list.append(
+        ...block.items.map((item) => {
+          const li = document.createElement('li');
+          li.append(...inlineNodes(item));
+          return li;
+        }),
+      );
+      return list;
+    }
+    case 'code': {
+      const pre = document.createElement('pre');
+      const code = document.createElement('code');
+      code.textContent = block.text;
+      pre.append(code);
+      return pre;
+    }
+    case 'rule':
+      return document.createElement('hr');
+    default:
+      throw new Error(`Read view: unknown block "${block.type}"`);
+  }
+}
+
+function renderReader() {
+  clearTimeout(renderTimer);
+  if (viewMode !== 'read') return;
+  const blocks = parseNotes(el.notepad.value);
+  if (blocks.length === 0) {
+    const hint = document.createElement('p');
+    hint.className = 'reader-empty';
+    hint.textContent = 'Nothing here yet. Clip from a page, or switch to Edit to write.';
+    el.reader.replaceChildren(hint);
+    return;
+  }
+  el.reader.replaceChildren(...blocks.map(blockElement));
+}
+
+function scheduleRender() {
+  if (viewMode !== 'read') return;
+  clearTimeout(renderTimer);
+  renderTimer = setTimeout(guard(renderReader), RENDER_DELAY_MS);
+}
+
+function setViewMode(mode) {
+  viewMode = mode;
+  localStorage.setItem(VIEW_MODE_KEY, mode);
+  renderHeader();
+  if (mode === 'read') renderReader();
+  else el.notepad.focus();
+}
+
+// ---------------------------------------------------------------------------------------
 // Actions.
 
 function switchActive(id) {
@@ -303,6 +448,7 @@ function switchActive(id) {
     el.notepad.value = '';
   }
   render();
+  scheduleRender();
 }
 
 async function openNotepad(id) {
@@ -388,6 +534,14 @@ function buildSwatches() {
 
 function wire() {
   el.notepad.addEventListener('input', scheduleSave);
+  el.readButton.addEventListener('click', guard(async () => {
+    await save();
+    setViewMode('read');
+  }));
+  el.editButton.addEventListener('click', () => setViewMode('edit'));
+  el.reader.addEventListener('dblclick', (event) => {
+    if (!event.target.closest('a')) setViewMode('edit');
+  });
   $('btn-list').addEventListener('click', guard(async () => {
     await save();
     setView('list');
@@ -476,7 +630,7 @@ async function init() {
 // Used by the automated Chrome harness.
 Object.assign(globalThis, {
   insertClip,
-  inNotePanel: { save, state: () => ({ activeId, view, sync: { ...sync, inflight: [...sync.inflight.keys()] } }) },
+  inNotePanel: { save, state: () => ({ activeId, view, viewMode, sync: { ...sync, inflight: [...sync.inflight.keys()] } }) },
   checkInstallWarnings: async () => {
     if (!chrome.management?.getPermissionWarningsByManifest) {
       return { error: 'chrome.management.getPermissionWarningsByManifest unavailable' };

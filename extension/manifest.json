@@ -6,6 +6,9 @@
   "minimum_chrome_version": "116",
   "incognito": "not_allowed",
   "permissions": ["sidePanel", "storage", "unlimitedStorage", "contextMenus", "activeTab", "scripting"],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; img-src 'self'"
+  },
   "background": { "service_worker": "background.js", "type": "module" },
   "side_panel": { "default_path": "panel.html" },
   "action": {
