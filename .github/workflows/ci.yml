@@ -1,0 +1,65 @@
+# Runs on every pull request and on pushes to master.
+# Actions are pinned to full commit SHAs (tags can be moved); Dependabot keeps them current.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    name: Unit tests (Node ${{ matrix.node }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        # 22: oldest supported (package.json engines). 26: current LTS.
+        node: ['22', '26']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+      - run: npm test
+
+  chrome:
+    name: Extension in headless Chrome
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+      - name: Chrome version
+        run: google-chrome --version
+      - name: SPEC §11 checks and v1 flows
+        run: npm run spike:browser
+        env:
+          # Ubuntu 24.04 blocks the unprivileged namespaces Chrome's sandbox needs. The browser
+          # only opens the local fixture pages, so running it unsandboxed here is acceptable.
+          CHROME_ARGS: --no-sandbox
+      - name: Keep results and screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: chrome-results
+          path: |
+            spike-out/results.json
+            spike-out/*.png
+          if-no-files-found: warn
+          retention-days: 14

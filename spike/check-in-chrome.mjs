@@ -3,6 +3,7 @@
 // and checks what can be checked without real clicks.
 //
 // Usage: node spike/check-in-chrome.mjs [output-dir]     (HEADED=1 to watch it run)
+// CHROME_BIN overrides the browser path; CHROME_ARGS adds flags (CI uses --no-sandbox).
 //
 // Two copies are loaded: the real extension (exact SPEC §8 permissions) and a test-only copy
 // that may reach the local fixture server, standing in for the access a user click would grant.
@@ -12,7 +13,10 @@ import path from 'node:path';
 import { startFixtureServer } from './serve-fixtures.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
-const CHROME = process.env.CHROME_BIN ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const DEFAULT_CHROME =
+  process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : 'google-chrome';
+const CHROME = process.env.CHROME_BIN || DEFAULT_CHROME;
+const EXTRA_ARGS = (process.env.CHROME_ARGS ?? '').split(/\s+/).filter(Boolean);
 const OUT = path.resolve(process.argv[2] ?? path.join(ROOT, 'spike-out'));
 const HEADLESS = process.env.HEADED ? [] : ['--headless'];
 
@@ -91,6 +95,7 @@ async function main() {
     CHROME,
     [
       ...HEADLESS,
+      ...EXTRA_ARGS,
       '--remote-debugging-pipe',
       '--enable-unsafe-extension-debugging',
       `--user-data-dir=${path.join(OUT, 'profile')}`,

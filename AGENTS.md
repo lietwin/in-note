@@ -40,6 +40,10 @@ npm run spike:serve      # fixture pages on http://127.0.0.1:8787 for the manual
 Click-only checks (toolbar icon, right-click menu, shortcuts) can't be automated; they're listed in
 [`spike/MANUAL-CHECKS.md`](spike/MANUAL-CHECKS.md).
 
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs `npm test` on Node 22 and 26 and
+`npm run spike:browser` in headless Chrome on every pull request; both must pass before merging.
+Actions are pinned to commit SHAs; Dependabot proposes updates monthly. Keep new actions pinned the same way.
+
 ## Rules for changes
 
 - **No dependencies.** Everything runs on Node built-ins and Chrome APIs. Adding a package needs the

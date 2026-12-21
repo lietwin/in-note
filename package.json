@@ -6,5 +6,8 @@
     "test": "node --test \"tests/*.js\"",
     "spike:browser": "node spike/check-in-chrome.mjs",
     "spike:serve": "node spike/serve-fixtures.mjs"
+  },
+  "engines": {
+    "node": ">=22"
   }
 }
