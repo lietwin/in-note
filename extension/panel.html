@@ -14,6 +14,10 @@
         <time id="time"></time>
       </div>
       <div class="actions" role="toolbar" aria-label="Notepad actions">
+        <span class="segmented" role="group" aria-label="View">
+          <button id="btn-read" aria-pressed="false" title="Read: formatted notes, quotes as cards">Read</button>
+          <button id="btn-edit" aria-pressed="true" title="Edit: the Markdown text">Edit</button>
+        </span>
         <button id="btn-list" title="All notepads">Notepads</button>
         <button id="btn-new" title="Start a new notepad">New</button>
         <button id="btn-color" title="Change color" aria-expanded="false" aria-controls="swatches">Color</button>
@@ -24,6 +28,7 @@
     </header>
     <textarea id="notepad" spellcheck="true" aria-label="Notes (Markdown)"
       placeholder="Type notes here. Select text on a page, then right-click ▸ in-note to highlight, copy or cite it."></textarea>
+    <article id="reader" class="reader" hidden tabindex="0" aria-label="Notes, reading view (double-click to edit)"></article>
     <div id="empty" class="empty" hidden>
       <p>No notepad open.</p>
       <button id="btn-new-empty">New notepad</button>

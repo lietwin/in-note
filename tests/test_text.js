@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeSelectionText, formatClip, clipSeparator, escapeLineStart } from '../extension/lib/text.js';
+import { normalizeSelectionText, formatClip, clipSeparator, escapeLineStart, escapeInlineMarkup } from '../extension/lib/text.js';
 
 test('normalizeSelectionText keeps line breaks and collapses spaces', () => {
   assert.equal(normalizeSelectionText('  Sea   levels\trose \r\nby 3.7 mm  '), 'Sea levels rose\nby 3.7 mm');
@@ -70,4 +70,29 @@ test('escapeLineStart leaves ordinary lines alone', () => {
 test('formatClip escapes structure inside quotes, before marking', () => {
   assert.equal(formatClip('# Heading\n- point', { url: 'https://e.org' }), '> \\# Heading\n> \\- point (https://e.org)');
   assert.equal(formatClip('# Heading', { marked: true }), '> ==\\# Heading==');
+});
+
+test('escapeInlineMarkup neutralises HTML tags, remote images and wiki links', () => {
+  assert.equal(escapeInlineMarkup('a <img src=x onerror=alert(1)> b'), 'a \\<img src=x onerror=alert(1)> b');
+  assert.equal(escapeInlineMarkup('</script><!-- c --><?xml'), '\\</script>\\<!-- c -->\\<?xml');
+  assert.equal(escapeInlineMarkup('see ![](https://tracker.example/p.gif)'), 'see !\\[](https://tracker.example/p.gif)');
+  assert.equal(escapeInlineMarkup('a [[Secret note]]'), 'a \\[[Secret note]]');
+  assert.equal(escapeInlineMarkup('<https://autolink.example>'), '\\<https://autolink.example>');
+});
+
+test('escapeInlineMarkup leaves ordinary text alone', () => {
+  assert.equal(escapeInlineMarkup('2 < 3 and 5 > 4'), '2 < 3 and 5 > 4');
+  assert.equal(escapeInlineMarkup('C:\\Users\\me'), 'C:\\Users\\me');
+  assert.equal(escapeInlineMarkup('a [link] and !important'), 'a [link] and !important');
+});
+
+test('escapeInlineMarkup: page backslashes cannot cancel the escapes', () => {
+  assert.equal(escapeInlineMarkup('\\<img src=x>'), '\\\\\\<img src=x>');
+  assert.equal(escapeInlineMarkup('\\![x](y)'), '\\\\!\\[x](y)');
+});
+
+test('formatClip neutralises inline markup in quotes, highlights and cites', () => {
+  assert.equal(formatClip('<b>bold</b>', { url: 'https://e.org' }), '> \\<b>bold\\</b> (https://e.org)');
+  assert.equal(formatClip('![x](https://t.example/p)', { marked: true }), '> ==!\\[x](https://t.example/p)==');
+  assert.equal(formatClip('<div>\n# Title'), '> \\<div>\n> \\# Title');
 });

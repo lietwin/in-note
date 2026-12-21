@@ -32,6 +32,7 @@
 | D12 | **Disabled in Incognito.** | Otherwise notes taken in Incognito would be saved to normal storage and outlive the private session. |
 | D13 | Highlights are **stored per page, apart from notepads**. Deleting a notepad leaves its highlights. Removing a highlight leaves the notepad text. | The notepad body is free text you edit, so it can't reliably stay linked to page marks. |
 | D14 | New notepad gets the **next color** in the palette. | Consecutive stickies are distinct at a glance. Changeable anytime. |
+| D15 | **Read / Edit toggle.** Read shows the notepad formatted: quotes as cards with their source as a link, highlights in yellow, your Markdown (headings, lists, bold, links) formatted. Edit is the Markdown text. The Markdown stays the only stored form (D7). | A friendly view without a second data model or an editor library. in-note writes a small Markdown subset, so a built-in renderer is enough. |
 | D16 | **Your in-note data is one backup file.** Back up all downloads a `.zip`: `in-note.json` (every notepad, the Trash and all highlights) plus readable Markdown. Import reads it back. | One file to keep, move to another computer or restore after uninstalling. Needs no new permission. Unzipped, it opens in Obsidian. |
 | D17 | **Import merges, it never deletes.** New notepads are added. A notepad in both keeps the more recently edited copy; the other copy goes to the Trash. Highlights are combined per page. | Importing the wrong or an old file can't lose anything; it can always be undone from the Trash. |
 
@@ -63,7 +64,9 @@
 
 ### 3.1 Panel views
 
-- **Notepad view** (default): the active sticky fills the panel. Header: color band, **bold title**, time. Header actions: change color, export, notepad list, new notepad, delete. Below the header is the Markdown editor.
+- **Notepad view** (default): the active sticky fills the panel. Header: color band, **bold title**, time. Header actions: change color, export, notepad list, new notepad, delete. Below the header is the notepad, in **Read** or **Edit** mode (D15, toggle in the header, remembered per browser profile).
+- **Read mode:** formatted notes. A quote ending in `(URL)` is a card with "— host ↗" linking to the source (only `http`, `https` and `mailto` addresses become links; others are shown as text). `==marks==` are yellow. Anything the renderer doesn't know (tables, HTML) is shown as plain text, never as markup. Clips arriving while you read appear right away. Double-click to switch to Edit.
+- **Edit mode:** the Markdown text editor (§4.5).
 - **List view:** all notepads as sticky cards (color, bold title, time, first line of text), most recently edited first. Clicking a card makes it active. Footer: **Back up all**, **Import…**, **Trash** (§6).
 - **Trash view:** deleted notepads with "Restore" and "Delete forever" (with confirmation). Items older than 30 days are purged when the extension starts.
 
@@ -159,6 +162,8 @@ Menu items are labelled "Copy **to notepad**" / "Cite **to notepad**" so they ar
 Text rules:
 - Line breaks from the page are kept. Runs of spaces are collapsed. Leading and trailing blank lines are trimmed. Zero-width characters are removed. At most one blank line in a row.
 - Characters at the start of a quoted line that Markdown would read as structure (`#`, `-`, `*`, `+`, `1.`, `>`, `|`, fenced code markers) are escaped with `\`. That way a quoted "# Title" stays text instead of becoming a heading.
+- Markup inside quoted page text is neutralised, so a quote never becomes live HTML, a remote image (tracking pixel) or a wiki link when the export is opened in Obsidian, GitHub or similar: tag-like `<` (before a letter, `/`, `!` or `?`) becomes `\<`, `![` becomes `!\[`, `[[` becomes `\[[`. Backslashes before punctuation are doubled first, so page text can't cancel these escapes. Text you type yourself is never changed.
+- Page titles are trimmed and cut to 500 characters (with "…") before they're stored; any page controls its own title.
 - No length cap. Very large selections (e.g. select-all) are clipped in full, and the toast shows the character count.
 
 URL rules (Cite and Highlight):
@@ -246,7 +251,7 @@ A backup can come from anyone, so Import treats it as hostile input:
 - **Content:** strictly validated, field by field, and rebuilt from known fields only; unknown fields are dropped. Rejected: `__proto__`, `constructor` and `prototype` keys; ids that aren't in-note ids; unknown colors; time zones Chrome doesn't know; titles over 500 characters, bodies over 5 MB, highlights over 10,000 characters; a backup from a newer in-note version.
 - **Dates in the future** are set to the import time, so a crafted file can't win every later merge.
 - **All or nothing:** the worker validates the file again itself and stores the result in one write. On any problem nothing changes and a notice names it ("Can't import this backup: notepads[3].createdTz is not a known time zone").
-- Imported notes are shown like any other note: as text, never as markup (§9 Read view, when available).
+- Imported notes are shown like any other note: as text, never as markup (§9 Read view).
 ---
 
 ## 7. Data and storage
@@ -305,6 +310,14 @@ State     { activeId, colorCursor }                stored as state; notepads as 
 | User clears the title | Falls back to the page title, else "Untitled". |
 | New notepad, then switch away without typing | Discarded, no empty sticky left behind. |
 
+### Read view
+| Case | Behavior |
+|---|---|
+| A note contains `<img onerror=…>`, `<script>` or other HTML (typed, imported, or from a page) | Shown as text. The panel never turns note text into markup, and its security policy blocks scripts, forms, frames and remote images as a second layer. |
+| A link to `javascript:`, `data:`, `file:` or another non-web address | Shown as text, not a link. |
+| A link whose text names a different site than its target | The card footer and the link's tooltip show the real address. Look-alike (Unicode) domains show in their raw `xn--` form. |
+| Very long notepad or very long line | Read mode re-renders after a short pause; lines over 10,000 characters are shown as plain text. |
+
 ### Selecting and clipping
 | Case | Behavior |
 |---|---|
@@ -317,6 +330,7 @@ State     { activeId, colorCursor }                stored as state; notepads as 
 | Text inside web components (shadow DOM) | Copy and Cite work. Highlight records the quote in the notepad but can't mark the page (spike-tested gap). |
 | Canvas-drawn pages (Google Docs, Figma) | Chrome exposes no selection there. "Nothing to clip". Known limitation. |
 | Quoted text starts with `#`, `-`, `>` | Escaped so it stays text (§5.2). |
+| Quoted text contains `<img onerror=…>`, `![](tracker)` or `[[note]]` | Escaped (§5.2): shown as text, never live markup, a remote image or a wiki link in any Markdown app. |
 
 ### URLs and citing
 | Case | Behavior |

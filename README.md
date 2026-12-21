@@ -33,6 +33,7 @@ To update after pulling new code: `chrome://extensions` → in-note → the circ
 | Back up everything | **Notepads → Back up all**: one `.zip` with every notepad, the Trash and your highlights |
 | Restore or move notes | **Notepads → Import…** and pick a backup. It merges: nothing you have is deleted, older copies go to the Trash |
 | Rename | Click the bold title, type, press Enter |
+| Read your notes formatted | **Read** in the panel header (quotes as cards with their source, highlights in yellow); **Edit** to type. Double-click the text to switch to Edit. |
 
 Clips go to the end of the active notepad, even when the panel is closed. Type your own notes
 anywhere in between; everything saves automatically.
