@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width">
+  <title>in-note</title>
+  <link rel="stylesheet" href="panel.css">
+</head>
+<body>
+  <main id="note-view" class="sticky" data-color="yellow">
+    <header class="sticky-head">
+      <div class="title-row">
+        <input id="title" class="title" aria-label="Notepad title" placeholder="Untitled" spellcheck="false" autocomplete="off">
+        <time id="time"></time>
+      </div>
+      <div class="actions" role="toolbar" aria-label="Notepad actions">
+        <button id="btn-list" title="All notepads">Notepads</button>
+        <button id="btn-new" title="Start a new notepad">New</button>
+        <button id="btn-color" title="Change color" aria-expanded="false" aria-controls="swatches">Color</button>
+        <button id="btn-export" title="Download this notepad as Markdown">Export</button>
+        <button id="btn-delete" title="Move this notepad to the Trash">Delete</button>
+      </div>
+      <div id="swatches" class="swatches" role="group" aria-label="Colors" hidden></div>
+    </header>
+    <textarea id="notepad" spellcheck="true" aria-label="Notes (Markdown)"
+      placeholder="Type notes here. Select text on a page, then right-click ▸ in-note to highlight, copy or cite it."></textarea>
+    <div id="empty" class="empty" hidden>
+      <p>No notepad open.</p>
+      <button id="btn-new-empty">New notepad</button>
+    </div>
+  </main>
+
+  <section id="list-view" class="view" hidden>
+    <header class="bar">
+      <button id="btn-back-list" title="Back to the notepad">← Back</button>
+      <strong>Notepads</strong>
+      <button id="btn-new-list">New</button>
+    </header>
+    <ul id="cards" class="cards"></ul>
+    <footer class="list-foot">
+      <div class="row">
+        <button id="btn-export-all">Export all</button>
+        <button id="btn-trash">Trash</button>
+      </div>
+      <p class="hint">Notes live only in this Chrome profile. Uninstalling in-note deletes them: use Export all to keep a copy.</p>
+    </footer>
+  </section>
+
+  <section id="trash-view" class="view" hidden>
+    <header class="bar">
+      <button id="btn-back-trash">← Notepads</button>
+      <strong>Trash</strong>
+      <span></span>
+    </header>
+    <p class="hint">Deleted notepads are kept for 30 days, then removed.</p>
+    <ul id="trash-items" class="cards"></ul>
+  </section>
+
+  <div id="snackbar" class="snackbar" hidden>
+    <span id="snack-text"></span>
+    <button id="snack-undo">Undo</button>
+  </div>
+  <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+
+  <script type="module" src="panel.js"></script>
+</body>
+</html>

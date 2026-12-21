@@ -1,0 +1,492 @@
+// Side panel: the active sticky, the notepad list and the Trash (SPEC §3, §4, §6).
+// All writes go through the background worker (single writer); this page reads storage and
+// keeps the editor in step with it without losing typed text or clips (SPEC §4.5).
+import { COLORS, displayTitle, reconcile, sortByEdited, appendClip } from './lib/notepads.js';
+import { clipSeparator } from './lib/text.js';
+import { formatFullTime, formatHeaderTime, systemTimeZone } from './lib/time.js';
+import { combinedFilename, combinedMarkdown, notepadFilename, notepadMarkdown } from './lib/export.js';
+
+const SAVE_DELAY_MS = 400;
+const UNDO_MS = 10_000;
+const NOTICE_MS = 4_000;
+
+const $ = (id) => document.getElementById(id);
+const el = {
+  noteView: $('note-view'),
+  listView: $('list-view'),
+  trashView: $('trash-view'),
+  title: $('title'),
+  time: $('time'),
+  notepad: $('notepad'),
+  empty: $('empty'),
+  swatches: $('swatches'),
+  colorButton: $('btn-color'),
+  cards: $('cards'),
+  trashItems: $('trash-items'),
+  trashButton: $('btn-trash'),
+  snackbar: $('snackbar'),
+  snackText: $('snack-text'),
+  notice: $('notice'),
+};
+
+const notepads = new Map();
+let activeId = null;
+let view = 'note';
+
+// The editor's relation to storage: `baseBody` (revision `baseRev`) is the stored text the
+// editor was derived from; `inflight` maps a pending save's id to the body it sent.
+const sync = { id: null, baseRev: 0, baseBody: '', inflight: new Map() };
+let saveTimer = null;
+let saving = Promise.resolve();
+
+// ---------------------------------------------------------------------------------------
+// Talking to the worker.
+
+async function op(name, args = {}) {
+  const response = await chrome.runtime.sendMessage({ op: name, ...args });
+  if (!response) throw new Error(`no answer from in-note for "${name}"`);
+  if (!response.ok) throw new Error(response.error);
+  return response.result;
+}
+
+function guard(task) {
+  return async (...args) => {
+    try {
+      await task(...args);
+    } catch (error) {
+      console.error('in-note panel:', error);
+      showNotice(error.message, 'error');
+    }
+  };
+}
+
+// ---------------------------------------------------------------------------------------
+// Editor sync.
+
+/** Appends text at the end through the editing pipeline, so Cmd+Z undoes it and the caret stays. */
+export function insertAtEnd(textarea, text) {
+  const hadFocus = document.activeElement === textarea;
+  const { selectionStart, selectionEnd, scrollTop } = textarea;
+  const atBottom = textarea.scrollTop + textarea.clientHeight >= textarea.scrollHeight - 4;
+  textarea.focus({ preventScroll: true });
+  textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+  const viaEditing = document.execCommand('insertText', false, text);
+  if (!viaEditing) {
+    textarea.value += text;
+    console.error('in-note panel: insertText refused; text appended without undo history');
+  }
+  textarea.setSelectionRange(selectionStart, selectionEnd);
+  textarea.scrollTop = atBottom ? textarea.scrollHeight : scrollTop;
+  if (!hadFocus) textarea.blur();
+  return viaEditing;
+}
+
+/** A clip appended the way the worker does it (kept for the Chrome harness). */
+export function insertClip(textarea, markdown) {
+  return insertAtEnd(textarea, clipSeparator(textarea.value) + markdown);
+}
+
+function loadEditor(notepad) {
+  clearTimeout(saveTimer);
+  el.notepad.value = notepad.body;
+  Object.assign(sync, { id: notepad.id, baseRev: notepad.rev, baseBody: notepad.body, inflight: new Map() });
+}
+
+function applyRemote(notepad) {
+  if (notepad.id !== sync.id || notepad.rev <= sync.baseRev) return;
+  const ref = sync.inflight.get(notepad.writer) ?? sync.baseBody;
+  const ownSave = sync.inflight.delete(notepad.writer);
+  const change = reconcile(el.notepad.value, ref, notepad.body);
+  if (change.insert) {
+    insertAtEnd(el.notepad, change.insert);
+    if (!ownSave && notepad.body.startsWith(ref)) {
+      // Saves still on their way will get this clip merged in by the worker: expect that.
+      const added = notepad.body.slice(ref.length).replace(/^\n+/, '');
+      for (const [writeId, body] of sync.inflight) sync.inflight.set(writeId, appendClip(body, added));
+    }
+  } else if (change.replace !== undefined) {
+    el.notepad.value = change.replace;
+  }
+  sync.baseRev = notepad.rev;
+  sync.baseBody = notepad.body;
+  if (el.notepad.value !== sync.baseBody) scheduleSave();
+}
+
+function scheduleSave() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(save, SAVE_DELAY_MS);
+}
+
+/**
+ * Saves now (queued behind any save in flight). Resolves once stored. The editor's state is
+ * captured here, so a save requested just before switching notepads still saves the old one.
+ */
+function save() {
+  clearTimeout(saveTimer);
+  const snapshot = { id: sync.id, body: el.notepad.value, baseRev: sync.baseRev, baseBody: sync.baseBody };
+  saving = saving.catch(() => {}).then(() => saveNow(snapshot));
+  return saving;
+}
+
+async function saveNow(snapshot) {
+  // Still on the same notepad: send the freshest text and base instead of the snapshot.
+  const current = snapshot.id === sync.id;
+  const { id, body, baseRev, baseBody } = current
+    ? { id: sync.id, body: el.notepad.value, baseRev: sync.baseRev, baseBody: sync.baseBody }
+    : snapshot;
+  if (!id || body === baseBody) return;
+  const writeId = crypto.randomUUID();
+  if (current) sync.inflight.set(writeId, body);
+  try {
+    const stored = await op('save', { id, baseRev, baseBody, body, writeId });
+    applyRemote({ id, rev: stored.rev, body: stored.body, writer: writeId });
+  } catch (error) {
+    sync.inflight.delete(writeId);
+    showNotice(`Not saved: ${error.message}`, 'error');
+    throw error;
+  }
+}
+
+// ---------------------------------------------------------------------------------------
+// Rendering.
+
+function liveNotepads() {
+  return sortByEdited([...notepads.values()].filter((n) => !n.deletedAt));
+}
+
+function trashedNotepads() {
+  return [...notepads.values()].filter((n) => n.deletedAt).sort((a, b) => b.deletedAt - a.deletedAt);
+}
+
+function firstLine(body) {
+  const line = body.split('\n').find((l) => l.trim() && l.trim() !== '>') ?? '';
+  return line.replace(/^>\s?/, '').replace(/==/g, '').trim() || 'Empty';
+}
+
+function renderHeader() {
+  const active = notepads.get(activeId);
+  const hasActive = Boolean(active && !active.deletedAt);
+  el.notepad.hidden = !hasActive;
+  el.empty.hidden = hasActive;
+  el.noteView.querySelector('.actions').hidden = !hasActive;
+  el.title.disabled = !hasActive;
+  if (!hasActive) {
+    el.title.value = '';
+    el.time.textContent = '';
+    el.swatches.hidden = true;
+    return;
+  }
+  el.noteView.dataset.color = active.color;
+  if (document.activeElement !== el.title) el.title.value = displayTitle(active) === 'Untitled' ? '' : displayTitle(active);
+  el.title.title = displayTitle(active);
+  el.time.textContent = formatHeaderTime(active.createdAt, Date.now());
+  el.time.title = formatFullTime(active.createdAt);
+  el.time.dateTime = new Date(active.createdAt).toISOString();
+  for (const swatch of el.swatches.children) swatch.setAttribute('aria-pressed', String(swatch.dataset.color === active.color));
+}
+
+function card(notepad) {
+  const button = document.createElement('button');
+  button.className = `card${notepad.id === activeId ? ' active' : ''}`;
+  button.dataset.color = notepad.color;
+  const title = document.createElement('span');
+  title.className = 'card-title';
+  title.textContent = displayTitle(notepad);
+  const meta = document.createElement('span');
+  meta.className = 'card-meta';
+  meta.textContent = formatHeaderTime(notepad.createdAt, Date.now());
+  meta.title = formatFullTime(notepad.createdAt);
+  const first = document.createElement('span');
+  first.className = 'card-first';
+  first.textContent = firstLine(notepad.id === sync.id ? el.notepad.value : notepad.body);
+  button.append(title, meta, first);
+  button.addEventListener('click', guard(() => openNotepad(notepad.id)));
+  const li = document.createElement('li');
+  li.append(button);
+  return li;
+}
+
+function trashItem(notepad) {
+  const li = document.createElement('li');
+  li.className = 'trash-item';
+  li.dataset.color = notepad.color;
+  const title = document.createElement('span');
+  title.className = 'card-title';
+  title.textContent = displayTitle(notepad);
+  const meta = document.createElement('span');
+  meta.className = 'card-meta';
+  meta.textContent = `Deleted ${formatHeaderTime(notepad.deletedAt, Date.now())}`;
+  const row = document.createElement('div');
+  row.className = 'row';
+  const restore = document.createElement('button');
+  restore.textContent = 'Restore';
+  restore.addEventListener('click', guard(() => op('restore', { id: notepad.id })));
+  const purge = document.createElement('button');
+  purge.textContent = 'Delete forever';
+  purge.addEventListener(
+    'click',
+    guard(async () => {
+      if (confirm(`Delete "${displayTitle(notepad)}" forever? This can't be undone.`)) await op('purge', { id: notepad.id });
+    }),
+  );
+  row.append(restore, purge);
+  li.append(title, meta, row);
+  return li;
+}
+
+function emptyItem(text) {
+  const li = document.createElement('li');
+  li.className = 'empty-list';
+  li.textContent = text;
+  return li;
+}
+
+function renderLists() {
+  const live = liveNotepads();
+  el.cards.replaceChildren(...(live.length ? live.map(card) : [emptyItem('No notepads yet.')]));
+  const trashed = trashedNotepads();
+  el.trashButton.textContent = trashed.length ? `Trash (${trashed.length})` : 'Trash';
+  el.trashItems.replaceChildren(...(trashed.length ? trashed.map(trashItem) : [emptyItem('Trash is empty.')]));
+}
+
+function render() {
+  el.noteView.hidden = view !== 'note';
+  el.listView.hidden = view !== 'list';
+  el.trashView.hidden = view !== 'trash';
+  renderHeader();
+  renderLists();
+}
+
+function setView(next) {
+  view = next;
+  render();
+}
+
+let noticeTimer = null;
+function showNotice(text, level = 'ok') {
+  el.notice.textContent = text;
+  el.notice.className = `notice ${level}`;
+  el.notice.hidden = false;
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => {
+    el.notice.hidden = true;
+  }, NOTICE_MS);
+}
+
+let undoTimer = null;
+function showUndo(text, undo) {
+  el.snackText.textContent = text;
+  el.snackbar.hidden = false;
+  clearTimeout(undoTimer);
+  const hide = () => {
+    el.snackbar.hidden = true;
+    el.snackbar.onclick = null;
+  };
+  undoTimer = setTimeout(hide, UNDO_MS);
+  $('snack-undo').onclick = guard(async () => {
+    clearTimeout(undoTimer);
+    hide();
+    await undo();
+  });
+}
+
+// ---------------------------------------------------------------------------------------
+// Actions.
+
+function switchActive(id) {
+  activeId = id;
+  const active = notepads.get(id);
+  if (active && !active.deletedAt) {
+    if (sync.id !== id) loadEditor(active);
+  } else {
+    Object.assign(sync, { id: null, baseRev: 0, baseBody: '', inflight: new Map() });
+    el.notepad.value = '';
+  }
+  render();
+}
+
+async function openNotepad(id) {
+  await save();
+  await op('activate', { id });
+  setView('note');
+}
+
+async function newNotepad() {
+  await save();
+  await op('newNotepad');
+  setView('note');
+  el.notepad.focus();
+}
+
+function download(filename, text) {
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/markdown;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+function withLocalBody(notepad) {
+  return notepad.id === sync.id ? { ...notepad, body: el.notepad.value } : notepad;
+}
+
+async function exportActive() {
+  await save();
+  const active = withLocalBody(notepads.get(activeId));
+  download(notepadFilename(active), notepadMarkdown(active));
+}
+
+async function exportAll() {
+  await save();
+  const live = liveNotepads().map(withLocalBody);
+  if (live.length === 0) return showNotice('Nothing to export yet', 'warn');
+  const now = Date.now();
+  download(combinedFilename(now, systemTimeZone()), combinedMarkdown(live, now, systemTimeZone()));
+}
+
+async function trashActive() {
+  await save();
+  const id = activeId;
+  const title = displayTitle(notepads.get(id));
+  await op('trash', { id });
+  showUndo(`"${title}" moved to Trash`, () => op('restore', { id, activate: true }));
+}
+
+async function commitTitle() {
+  const active = notepads.get(activeId);
+  if (!active) return;
+  const typed = el.title.value.trim();
+  const shown = displayTitle(active) === 'Untitled' ? '' : displayTitle(active);
+  if (typed === shown) return;
+  await op('setTitle', { id: active.id, title: typed });
+}
+
+// ---------------------------------------------------------------------------------------
+// Wiring.
+
+function buildSwatches() {
+  for (const color of COLORS) {
+    const swatch = document.createElement('button');
+    swatch.className = 'swatch';
+    swatch.dataset.color = color;
+    swatch.title = color[0].toUpperCase() + color.slice(1);
+    swatch.setAttribute('aria-label', swatch.title);
+    swatch.addEventListener(
+      'click',
+      guard(async () => {
+        await op('setColor', { id: activeId, color });
+        el.swatches.hidden = true;
+        el.colorButton.setAttribute('aria-expanded', 'false');
+      }),
+    );
+    el.swatches.append(swatch);
+  }
+}
+
+function wire() {
+  el.notepad.addEventListener('input', scheduleSave);
+  $('btn-list').addEventListener('click', guard(async () => {
+    await save();
+    setView('list');
+  }));
+  $('btn-new').addEventListener('click', guard(newNotepad));
+  $('btn-new-list').addEventListener('click', guard(newNotepad));
+  $('btn-new-empty').addEventListener('click', guard(newNotepad));
+  $('btn-export').addEventListener('click', guard(exportActive));
+  $('btn-export-all').addEventListener('click', guard(exportAll));
+  $('btn-delete').addEventListener('click', guard(trashActive));
+  $('btn-back-list').addEventListener('click', () => setView('note'));
+  $('btn-trash').addEventListener('click', () => setView('trash'));
+  $('btn-back-trash').addEventListener('click', () => setView('list'));
+  el.colorButton.addEventListener('click', () => {
+    el.swatches.hidden = !el.swatches.hidden;
+    el.colorButton.setAttribute('aria-expanded', String(!el.swatches.hidden));
+  });
+
+  let cancelTitle = false;
+  el.title.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') el.title.blur();
+    if (event.key === 'Escape') {
+      cancelTitle = true;
+      el.title.blur();
+    }
+  });
+  el.title.addEventListener('blur', guard(async () => {
+    if (cancelTitle) {
+      cancelTitle = false;
+      renderHeader();
+      return;
+    }
+    await commitTitle();
+    el.title.scrollLeft = 0;
+  }));
+
+  // Save right away when the panel is hidden or closed (SPEC §4.5).
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) save().catch(() => {});
+    else renderHeader();
+  });
+  window.addEventListener('pagehide', () => save().catch(() => {}));
+  // "Today" moves at midnight: re-evaluate times when the panel regains focus (SPEC §4.2).
+  window.addEventListener('focus', () => render());
+
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== 'local') return;
+    let changed = false;
+    for (const [key, { newValue }] of Object.entries(changes)) {
+      if (key.startsWith('np:')) {
+        const id = key.slice(3);
+        if (newValue) notepads.set(id, newValue);
+        else notepads.delete(id);
+        if (newValue && id === sync.id) applyRemote(newValue);
+        changed = true;
+      } else if (key === 'state') {
+        const next = newValue?.activeId ?? null;
+        if (next !== activeId) {
+          // Another window or the worker switched notepads: keep what was typed here first.
+          save().catch(() => {});
+          activeId = next;
+        }
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    if (sync.id !== activeId || !notepads.get(activeId) || notepads.get(activeId).deletedAt) switchActive(activeId);
+    else render();
+  });
+
+  chrome.runtime.onMessage.addListener((message) => {
+    if (message?.type === 'notice') showNotice(message.text, message.level);
+    return false;
+  });
+}
+
+async function init() {
+  buildSwatches();
+  wire();
+  await op('ensure');
+  const everything = await chrome.storage.local.get(null);
+  for (const [key, value] of Object.entries(everything)) if (key.startsWith('np:')) notepads.set(key.slice(3), value);
+  switchActive(everything.state?.activeId ?? null);
+}
+
+// Used by the automated Chrome harness.
+Object.assign(globalThis, {
+  insertClip,
+  inNotePanel: { save, state: () => ({ activeId, view, sync: { ...sync, inflight: [...sync.inflight.keys()] } }) },
+  checkInstallWarnings: async () => {
+    if (!chrome.management?.getPermissionWarningsByManifest) {
+      return { error: 'chrome.management.getPermissionWarningsByManifest unavailable' };
+    }
+    const manifest = await (await fetch(chrome.runtime.getURL('manifest.json'))).text();
+    return { warnings: await chrome.management.getPermissionWarningsByManifest(manifest) };
+  },
+});
+
+init().catch((error) => {
+  console.error('in-note panel failed to start', error);
+  showNotice(`in-note couldn't start: ${error.message}`, 'error');
+});
