@@ -6,6 +6,7 @@ import { cleanUrl, pageKey, hostnameOf } from './lib/url.js';
 import {
   COLORS,
   appendClip,
+  capTitle,
   createNotepad,
   displayTitle,
   isEmptyNotepad,
@@ -108,7 +109,7 @@ async function ensureActive(pageTitle) {
 async function clipInto(markdown, pageTitle) {
   const notepad = await ensureActive(pageTitle);
   notepad.body = appendClip(notepad.body, markdown);
-  if (!notepad.pageTitle && pageTitle) notepad.pageTitle = pageTitle;
+  if (!notepad.pageTitle && pageTitle) notepad.pageTitle = capTitle(pageTitle);
   notepad.rev += 1;
   notepad.writer = 'clip';
   notepad.updatedAt = Date.now();
@@ -165,7 +166,7 @@ const OPS = {
   },
   async setTitle({ id, title }) {
     const notepad = await requireNotepad(id);
-    notepad.userTitle = title.trim() || null;
+    notepad.userTitle = capTitle(title);
     notepad.updatedAt = Date.now();
     await putNotepad(notepad);
   },

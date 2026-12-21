@@ -3,7 +3,20 @@ import { clipSeparator } from './text.js';
 
 export const COLORS = Object.freeze(['yellow', 'pink', 'blue', 'green', 'purple', 'orange']);
 export const TRASH_DAYS = 30;
+export const MAX_TITLE = 500;
 const DAY_MS = 86_400_000;
+
+/**
+ * Titles come from page <title>s, which any page controls: trimmed and cut to MAX_TITLE
+ * characters with "…". Empty becomes null.
+ */
+export function capTitle(title) {
+  if (title === null || title === undefined) return null;
+  const trimmed = String(title).replace(/\s+/g, ' ').trim();
+  if (!trimmed) return null;
+  const chars = [...trimmed];
+  return chars.length > MAX_TITLE ? `${chars.slice(0, MAX_TITLE - 1).join('')}…` : trimmed;
+}
 
 /** A new, empty notepad. `pageTitle` is null when created from the panel (no page known). */
 export function createNotepad({ id, now, timeZone, color, pageTitle = null }) {
@@ -11,7 +24,7 @@ export function createNotepad({ id, now, timeZone, color, pageTitle = null }) {
   return {
     id,
     userTitle: null,
-    pageTitle,
+    pageTitle: capTitle(pageTitle),
     color,
     createdAt: now,
     createdTz: timeZone,

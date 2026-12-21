@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   COLORS,
+  MAX_TITLE,
+  capTitle,
   appendClip,
   createNotepad,
   displayTitle,
@@ -98,4 +100,18 @@ test('isExpiredTrash after 30 days only', () => {
   assert.equal(isExpiredTrash({ deletedAt: 0 }, 30 * day), false);
   assert.equal(isExpiredTrash({ deletedAt: 0 }, 30 * day + 1), true);
   assert.equal(isExpiredTrash({}, 100 * day), false);
+});
+
+test('capTitle trims, collapses spaces and cuts page titles to 500 characters', () => {
+  assert.equal(capTitle(null), null);
+  assert.equal(capTitle('   '), null);
+  assert.equal(capTitle('  Sea   level\nrise '), 'Sea level rise');
+  const long = capTitle('x'.repeat(2000));
+  assert.equal([...long].length, MAX_TITLE);
+  assert.ok(long.endsWith('…'));
+  assert.equal([...capTitle('🌊'.repeat(600))].length, MAX_TITLE);
+});
+
+test('createNotepad caps the page title', () => {
+  assert.equal([...createNotepad({ ...base, pageTitle: 'y'.repeat(900) }).pageTitle].length, MAX_TITLE);
 });
