@@ -29,7 +29,9 @@ To update after pulling new code: `chrome://extensions` → in-note → the circ
 | See saved highlights again | Any in-note action on the page (icon, shortcut, menu) brings them back |
 | Start a new notepad | **New** in the panel header |
 | Switch notepads | **Notepads** → pick a sticky |
-| Export | **Export** (this notepad) or **Notepads → Export all** (one combined file) |
+| Export | **Export** in the header downloads this notepad as Markdown |
+| Back up everything | **Notepads → Back up all**: one `.zip` with every notepad, the Trash and your highlights |
+| Restore or move notes | **Notepads → Import…** and pick a backup. It merges: nothing you have is deleted, older copies go to the Trash |
 | Rename | Click the bold title, type, press Enter |
 | Read your notes formatted | **Read** in the panel header (quotes as cards with their source, highlights in yellow); **Edit** to type. Double-click the text to switch to Edit. |
 
@@ -47,7 +49,7 @@ Change the shortcuts at `chrome://extensions/shortcuts`.
 - **Chrome's own pages** (settings, Web Store, new tab) can't be read by any extension. The
   notepad still works for typing.
 - **Notes live only in this Chrome profile.** Removing the extension deletes them, so use
-  **Export all** before uninstalling. Deleted notepads stay in the Trash for 30 days.
+  **Back up all** before uninstalling, and **Import** to restore. Deleted notepads stay in the Trash for 30 days.
 
 ## Develop
 

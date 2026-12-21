@@ -44,10 +44,12 @@
     <ul id="cards" class="cards"></ul>
     <footer class="list-foot">
       <div class="row">
-        <button id="btn-export-all">Export all</button>
+        <button id="btn-backup" title="Download every notepad, the Trash and your highlights as one .zip">Back up all</button>
+        <button id="btn-import" title="Add notepads from an in-note backup (.zip or in-note.json)">Import…</button>
         <button id="btn-trash">Trash</button>
+        <input id="import-file" type="file" accept=".zip,.json,application/zip,application/json" hidden>
       </div>
-      <p class="hint">Notes live only in this Chrome profile. Uninstalling in-note deletes them: use Export all to keep a copy.</p>
+      <p class="hint">Notes live only in this Chrome profile, and uninstalling in-note deletes them: back up to keep a copy. A backup is plain text, including the addresses of pages you highlighted: keep it somewhere private.</p>
     </footer>
   </section>
 

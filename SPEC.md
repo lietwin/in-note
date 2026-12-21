@@ -33,6 +33,8 @@
 | D13 | Highlights are **stored per page, apart from notepads**. Deleting a notepad leaves its highlights. Removing a highlight leaves the notepad text. | The notepad body is free text you edit, so it can't reliably stay linked to page marks. |
 | D14 | New notepad gets the **next color** in the palette. | Consecutive stickies are distinct at a glance. Changeable anytime. |
 | D15 | **Read / Edit toggle.** Read shows the notepad formatted: quotes as cards with their source as a link, highlights in yellow, your Markdown (headings, lists, bold, links) formatted. Edit is the Markdown text. The Markdown stays the only stored form (D7). | A friendly view without a second data model or an editor library. in-note writes a small Markdown subset, so a built-in renderer is enough. |
+| D16 | **Your in-note data is one backup file.** Back up all downloads a `.zip`: `in-note.json` (every notepad, the Trash and all highlights) plus readable Markdown. Import reads it back. | One file to keep, move to another computer or restore after uninstalling. Needs no new permission. Unzipped, it opens in Obsidian. |
+| D17 | **Import merges, it never deletes.** New notepads are added. A notepad in both keeps the more recently edited copy; the other copy goes to the Trash. Highlights are combined per page. | Importing the wrong or an old file can't lose anything; it can always be undone from the Trash. |
 
 ---
 
@@ -65,7 +67,7 @@
 - **Notepad view** (default): the active sticky fills the panel. Header: color band, **bold title**, time. Header actions: change color, export, notepad list, new notepad, delete. Below the header is the notepad, in **Read** or **Edit** mode (D15, toggle in the header, remembered per browser profile).
 - **Read mode:** formatted notes. A quote ending in `(URL)` is a card with "— host ↗" linking to the source (only `http`, `https` and `mailto` addresses become links; others are shown as text). `==marks==` are yellow. Anything the renderer doesn't know (tables, HTML) is shown as plain text, never as markup. Clips arriving while you read appear right away. Double-click to switch to Edit.
 - **Edit mode:** the Markdown text editor (§4.5).
-- **List view:** all notepads as sticky cards (color, bold title, time, first line of text), most recently edited first. Clicking a card makes it active. Footer: **Export all**, **Trash**.
+- **List view:** all notepads as sticky cards (color, bold title, time, first line of text), most recently edited first. Clicking a card makes it active. Footer: **Back up all**, **Import…**, **Trash** (§6).
 - **Trash view:** deleted notepads with "Restore" and "Delete forever" (with confirmation). Items older than 30 days are purged when the extension starts.
 
 ---
@@ -189,12 +191,20 @@ URL rules (Cite and Highlight):
 
 ---
 
-## 6. Export to Markdown
+## 6. Export, backup and import
 
 - **Export** (notepad header): downloads one `.md` file for that notepad.
-- **Export all** (List view): downloads **one combined `.md` file** with each notepad as a section, most recent first. One file avoids Chrome's "download multiple files" prompt and needs no zip library.
-- Trash is not exported.
-- Combined file layout: one front matter block at the top (`exported`, `count`), then for each notepad a `## Title` heading, an italic line `*Created 2026-12-20 14:32 +01:00 · yellow*`, its body unchanged, and a `---` divider.
+- **Back up all** (List view): downloads **one `.zip`**, `in-note backup 2026-12-20 1432.zip` (D16):
+
+  | File in the zip | What |
+  |---|---|
+  | `in-note.json` | Everything: all notepads **including the Trash**, and all highlights. The file Import reads. |
+  | `in-note.md` | All live notepads in one file, most recent first (layout below). |
+  | `notepads/<filename>.md` | One file per live notepad, as Export makes it. A name used twice gets ` (2)`. |
+
+  `in-note.json` holds `format: "in-note-backup"`, `version: 1`, `exportedAt`, `extensionVersion`, `notepads` (§7 records) and `highlights` (page key → list). The zip is stored uncompressed (notes are small; no library needed).
+- The backup is **plain text**, including the address of every page you highlighted. The List view says so next to the button.
+- Combined file layout (`in-note.md`): one front matter block at the top (`exported`, `count`), then for each notepad a `## Title` heading, an italic line `*Created 2026-12-20 14:32 +01:00 · yellow*`, its body unchanged, and a `---` divider.
 
 **File for one notepad:**
 ```markdown
@@ -217,9 +227,31 @@ My note: compare with the IPCC AR6 figure.
 - Date and time from creation, no `:` (not allowed in macOS Finder or Windows filenames).
 - Title cleaned: remove `/ \ : * ? " < > |` and control characters, collapse spaces, trim dots and spaces at the ends, cut to 80 characters. Empty → `untitled`.
 - Same name twice: Chrome adds ` (1)` itself.
-- Combined export: `in-note export 2026-12-20 1432.md`.
 - UTF-8, `\n` line endings, no byte-order mark.
 
+### 6.1 Import
+**Import…** (List view) takes an in-note backup: the `.zip`, the zip after Finder or Windows re-compressed it, or `in-note.json` on its own. It **merges** (D17):
+
+| Notepad in the file | Result |
+|---|---|
+| Not here yet | Added (Trash state kept). |
+| Here, identical | Skipped. |
+| Here, the file's copy edited more recently | The file's copy replaces yours; **yours goes to the Trash** under a new id. |
+| Here, yours edited more recently | Yours stays; **the file's copy goes to the Trash** under a new id. |
+
+- Highlights are combined per page; one already here (same id) is skipped.
+- Afterwards a notice says what happened: "Imported: 3 added, 1 updated, 1 older copy kept in Trash, 12 highlights".
+- Importing the same file twice changes nothing.
+- The editor is paused for the moment of the import, so typing can't overwrite a notepad the import updates.
+
+### 6.2 An imported file is untrusted
+A backup can come from anyone, so Import treats it as hostile input:
+
+- **Zip reading:** sizes come from the zip's directory. Limits: 50 MB file, 100 MB unpacked per entry (checked while unpacking), 10,000 entries. Only `in-note.json` is read and nothing is written to disk. Checksums are verified.
+- **Content:** strictly validated, field by field, and rebuilt from known fields only; unknown fields are dropped. Rejected: `__proto__`, `constructor` and `prototype` keys; ids that aren't in-note ids; unknown colors; time zones Chrome doesn't know; titles over 500 characters, bodies over 5 MB, highlights over 10,000 characters; a backup from a newer in-note version.
+- **Dates in the future** are set to the import time, so a crafted file can't win every later merge.
+- **All or nothing:** the worker validates the file again itself and stores the result in one write. On any problem nothing changes and a notice names it ("Can't import this backup: notepads[3].createdTz is not a known time zone").
+- Imported notes are shown like any other note: as text, never as markup (§9 Read view).
 ---
 
 ## 7. Data and storage
@@ -236,7 +268,7 @@ State     { activeId, colorCursor }                stored as state; notepads as 
 - One storage entry per notepad and per page's highlights, so a keystroke rewrites one notepad, not everything.
 - Shown title = `userTitle`, else `pageTitle`, else "Untitled" (§4.1). `rev` and `writer` let the panel tell its own saves from clips and other windows (§4.5).
 - `chrome.storage.local` with `unlimitedStorage` (the default cap is 10 MB).
-- **Uninstalling the extension deletes every note.** Chrome does this and it can't be prevented. Mitigation: **Export all** is one click away in List view, and the uninstall risk is stated there. Restore by importing is v2 (§10).
+- **Uninstalling the extension deletes every note.** Chrome does this and it can't be prevented. Mitigation: **Back up all** is one click away in List view, the risk is stated there, and **Import** restores the backup (§6).
 - The background worker can be stopped by Chrome at any time (Manifest V3). No state may live only in memory. Menus are registered on install and update.
 
 ---
@@ -334,7 +366,13 @@ State     { activeId, colorCursor }                stored as state; notepads as 
 |---|---|
 | Panel closed mid-typing | Pending text saved immediately on hide/close. |
 | Browser crash | At most the last ~400 ms of typing lost. |
-| Uninstall | All data deleted by Chrome. Warned next to Export all. |
+| Uninstall | All data deleted by Chrome. Warned next to Back up all; Import restores a backup. |
+| Backup imported on another computer, or after reinstalling | Everything comes back, Trash and highlights included. Highlights reappear on your next in-note action on each page. |
+| Same backup imported twice | Nothing changes. |
+| Old backup imported over newer notes | Your newer notes stay; the old copies go to the Trash (D17). |
+| Backup re-zipped by Finder or Windows (compressed, extra `__MACOSX` files) | Read normally. |
+| Damaged, truncated or crafted backup | Refused with a notice naming the problem; nothing changes (§6.2). |
+| Backup from a newer in-note | Refused: "Update in-note, then import it again". |
 | Title with `/` or `:` | Cleaned in the filename only. The title in the file keeps them. |
 | Export of an empty notepad | Allowed: front matter and heading only. |
 | Notes contain emoji or non-Latin text | UTF-8 throughout. Filenames keep them, minus forbidden characters. |
@@ -349,8 +387,9 @@ State     { activeId, colorCursor }                stored as state; notepads as 
 | Floating toolbar next to selections | Same permission as above. Could ship with the same optional setting. |
 | Stickies pinned on top of web pages | Same permission, plus positioning on changing layouts. |
 | Search across notepads | Nice, not asked. Strong v2 candidate once there are many notepads. |
-| Import (restore from an export) | Needed to make uninstall survivable. v2. |
-| Sync across devices / cloud backup | Chrome's sync storage is too small. Needs an external service. |
+| Sync across devices / cloud backup | Chrome's sync storage is too small. Needs an external service. Backup + Import (§6) covers moving notes by hand. |
+| Encrypted backups | A backup is plain text. Password-protected backups are a v2 candidate. |
+| A live folder (vault) kept in sync | Chrome's folder access may ask again every session; needs a spike first. |
 | Rich text editing, images in notes | Plain Markdown keeps export lossless. |
 | Highlight colors other than yellow | Not asked. |
 | Choosing a target notepad from the right-click menu | Switch notepads in the panel instead. |

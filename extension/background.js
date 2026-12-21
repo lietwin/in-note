@@ -16,6 +16,7 @@ import {
   sortByEdited,
 } from './lib/notepads.js';
 import { systemTimeZone } from './lib/time.js';
+import { mergeBackup, parseBackup } from './lib/backup.js';
 
 const NOTEPAD_PREFIX = 'np:';
 const HIGHLIGHTS_PREFIX = 'hl:';
@@ -134,6 +135,15 @@ async function getHighlights(key) {
   return quotes;
 }
 
+async function allHighlights() {
+  const everything = await chrome.storage.local.get(null);
+  return new Map(
+    Object.entries(everything)
+      .filter(([key]) => key.startsWith(HIGHLIGHTS_PREFIX))
+      .map(([key, value]) => [key.slice(HIGHLIGHTS_PREFIX.length), value]),
+  );
+}
+
 function setHighlights(key, quotes) {
   if (quotes.length === 0) return chrome.storage.local.remove(HIGHLIGHTS_PREFIX + key);
   return chrome.storage.local.set({ [HIGHLIGHTS_PREFIX + key]: quotes });
@@ -190,6 +200,25 @@ const OPS = {
     delete notepad.deletedAt;
     await putNotepad(notepad);
     if (activate) await setActive(id);
+  },
+  // The backup's content arrives as parsed JSON from the panel and is validated here again:
+  // the worker trusts nothing it is sent (SPEC §6.2). One storage write, so a failure leaves
+  // everything as it was.
+  async importBackup({ backup }) {
+    const now = Date.now();
+    const incoming = parseBackup(backup, now);
+    const current = { notepads: await allNotepads(), highlights: await allHighlights() };
+    const merged = mergeBackup(current, incoming, now);
+    const writes = {};
+    for (const notepad of merged.notepads) writes[notepadKey(notepad.id)] = notepad;
+    for (const [key, quotes] of merged.highlights) writes[HIGHLIGHTS_PREFIX + key] = quotes;
+    if (Object.keys(writes).length) await chrome.storage.local.set(writes);
+    const state = await getState();
+    if (!state.activeId) {
+      const [first] = sortByEdited((await allNotepads()).filter((n) => !n.deletedAt));
+      if (first) await setActive(first.id);
+    }
+    return merged.summary;
   },
   async purge({ id }) {
     const notepad = await requireNotepad(id);

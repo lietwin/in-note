@@ -39,6 +39,8 @@ Fill in the last column as you go.
 | 14 | On a `chrome://settings` tab, press Alt+Shift+X | ! badge, "in-note can't read this page" in the panel | |
 | 15 | In the panel, click **Read** | Quotes as cards with "— host ↗" links, highlights yellow. Click a source link: opens in a new tab | |
 | 16 | Stay in Read, cite something from the page | The new card appears without switching modes | |
+| 17 | Notepads → **Back up all**, then open the downloaded `.zip` in Finder | `in-note.json`, `in-note.md` and a `notepads/` folder with one `.md` per notepad | |
+| 18 | Remove in-note at `chrome://extensions`, load it again, then Notepads → **Import…** the backup | All notepads, the Trash and highlights are back; notice "Imported: … added" | |
 
 ## Runs
 

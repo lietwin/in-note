@@ -4,7 +4,9 @@
 import { COLORS, displayTitle, reconcile, sortByEdited, appendClip } from './lib/notepads.js';
 import { clipSeparator } from './lib/text.js';
 import { formatFullTime, formatHeaderTime, systemTimeZone } from './lib/time.js';
-import { combinedFilename, combinedMarkdown, notepadFilename, notepadMarkdown } from './lib/export.js';
+import { notepadFilename, notepadMarkdown } from './lib/export.js';
+import { BACKUP_JSON, BackupError, backupFilename, buildBackup, describeImport } from './lib/backup.js';
+import { unzip, zipFiles } from './lib/zip.js';
 import { parseNotes } from './lib/render.js';
 
 const SAVE_DELAY_MS = 400;
@@ -464,8 +466,8 @@ async function newNotepad() {
   el.notepad.focus();
 }
 
-function download(filename, text) {
-  const url = URL.createObjectURL(new Blob([text], { type: 'text/markdown;charset=utf-8' }));
+function download(filename, content, type = 'text/markdown;charset=utf-8') {
+  const url = URL.createObjectURL(new Blob([content], { type }));
   const link = document.createElement('a');
   link.href = url;
   link.download = filename;
@@ -485,12 +487,64 @@ async function exportActive() {
   download(notepadFilename(active), notepadMarkdown(active));
 }
 
-async function exportAll() {
+// Backup and import (SPEC §6). The backup is built here from what the panel can read; the
+// import is only parsed here and sent to the worker, which validates it again and writes.
+
+async function backupZip() {
   await save();
-  const live = liveNotepads().map(withLocalBody);
-  if (live.length === 0) return showNotice('Nothing to export yet', 'warn');
+  const all = [...notepads.values()].map(withLocalBody);
+  if (all.length === 0) return null;
+  const everything = await chrome.storage.local.get(null);
+  const highlights = {};
+  for (const [key, value] of Object.entries(everything)) if (key.startsWith('hl:')) highlights[key.slice(3)] = value;
   const now = Date.now();
-  download(combinedFilename(now, systemTimeZone()), combinedMarkdown(live, now, systemTimeZone()));
+  const timeZone = systemTimeZone();
+  const files = buildBackup({ notepads: all, highlights, now, timeZone, extensionVersion: chrome.runtime.getManifest().version });
+  return { filename: backupFilename(now, timeZone), bytes: zipFiles(files, { modified: new Date(now) }), count: all.length };
+}
+
+async function backupAll() {
+  const backup = await backupZip();
+  if (!backup) return showNotice('Nothing to back up yet', 'warn');
+  download(backup.filename, backup.bytes, 'application/zip');
+  showNotice(`Backed up ${backup.count} notepad${backup.count === 1 ? '' : 's'}`);
+}
+
+const MAX_IMPORT_BYTES = 50 * 1024 * 1024;
+
+async function readBackupFile(file) {
+  if (file.size > MAX_IMPORT_BYTES) throw new BackupError("Can't import this file: it is larger than 50 MB.");
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let json;
+  if (bytes[0] === 0x50 && bytes[1] === 0x4b) {
+    const [entry] = await unzip(bytes, { only: (path) => path === BACKUP_JSON || path.endsWith(`/${BACKUP_JSON}`) });
+    if (!entry) throw new BackupError(`Can't import this file: the zip has no ${BACKUP_JSON}.`);
+    json = new TextDecoder('utf-8', { fatal: true }).decode(entry.data);
+  } else {
+    json = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  }
+  try {
+    return JSON.parse(json);
+  } catch {
+    throw new BackupError(`Can't import this file: ${BACKUP_JSON} is not valid JSON.`);
+  }
+}
+
+async function importFile(file) {
+  // Typing during the import could overwrite a notepad the import updates: pause the editor.
+  el.notepad.readOnly = true;
+  try {
+    await save();
+    const backup = await readBackupFile(file);
+    const summary = await op('importBackup', { backup });
+    showNotice(describeImport(summary));
+    return summary;
+  } catch (error) {
+    showNotice(error.message, 'warn');
+    throw error;
+  } finally {
+    el.notepad.readOnly = false;
+  }
 }
 
 async function trashActive() {
@@ -550,7 +604,13 @@ function wire() {
   $('btn-new-list').addEventListener('click', guard(newNotepad));
   $('btn-new-empty').addEventListener('click', guard(newNotepad));
   $('btn-export').addEventListener('click', guard(exportActive));
-  $('btn-export-all').addEventListener('click', guard(exportAll));
+  $('btn-backup').addEventListener('click', guard(backupAll));
+  $('btn-import').addEventListener('click', () => $('import-file').click());
+  $('import-file').addEventListener('change', (event) => {
+    const [file] = event.target.files;
+    event.target.value = '';
+    if (file) importFile(file).catch((error) => console.error('in-note: import failed', error));
+  });
   $('btn-delete').addEventListener('click', guard(trashActive));
   $('btn-back-list').addEventListener('click', () => setView('note'));
   $('btn-trash').addEventListener('click', () => setView('trash'));
@@ -630,7 +690,7 @@ async function init() {
 // Used by the automated Chrome harness.
 Object.assign(globalThis, {
   insertClip,
-  inNotePanel: { save, state: () => ({ activeId, view, viewMode, sync: { ...sync, inflight: [...sync.inflight.keys()] } }) },
+  inNotePanel: { save, backupZip, importFile, state: () => ({ activeId, view, viewMode, sync: { ...sync, inflight: [...sync.inflight.keys()] } }) },
   checkInstallWarnings: async () => {
     if (!chrome.management?.getPermissionWarningsByManifest) {
       return { error: 'chrome.management.getPermissionWarningsByManifest unavailable' };
