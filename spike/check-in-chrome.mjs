@@ -512,6 +512,78 @@ async function main() {
     outcome = await runOn(pdfTab, 'cite', { selectionText: 'PDF line one', pageUrl: pdfUrl, frameId: 0 });
     np = await activeNotepad();
     record('v1', 'PDF, right-click: cited with the PDF address', np.body.endsWith(`> PDF line one (${pdfUrl})`), { outcome, tail: np.body.slice(-80) });
+
+    // ---- Read view (SPEC D15) and injection safety (plan risks R1, R2): hostile Markdown typed
+    // straight into the notepad, the worst case, must render as text only.
+    const hostile = [
+      '<img src=x onerror="window.__pwned = 1">',
+      '[click me](javascript:window.__pwned=2)',
+      '> ==Marked quote== (https://example.org/source)',
+      '<script>window.__pwned = 3</script>',
+    ].join('\n\n');
+    await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] }, testPanel);
+    await cdp.send('Target.activateTarget', { targetId: testPanelTab.targetId });
+    await evaluate(testPanel, `insertClip(document.getElementById('notepad'), ${JSON.stringify(hostile)}); inNotePanel.save().then(() => true)`);
+    await evaluate(testPanel, "document.getElementById('btn-read').click(); true");
+    await settle(500);
+    const readerState = `(() => {
+      const r = document.getElementById('reader');
+      const allowed = new Set(['P', 'BR', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'BLOCKQUOTE', 'FIGURE', 'FIGCAPTION', 'UL', 'OL', 'LI', 'PRE', 'CODE', 'HR', 'STRONG', 'EM', 'MARK', 'A']);
+      const all = [...r.querySelectorAll('*')];
+      return {
+        visible: !r.hidden && document.getElementById('notepad').hidden,
+        unexpected: all.map((e) => e.tagName).filter((t) => !allowed.has(t)),
+        withHandlers: all.filter((e) => [...e.attributes].some((a) => a.name.startsWith('on'))).length,
+        unsafeLinks: [...r.querySelectorAll('a')].map((a) => a.href).filter((h) => !/^(https?:|mailto:)/.test(h)),
+        cards: r.querySelectorAll('figure.clip').length,
+        sources: [...r.querySelectorAll('figcaption')].map((c) => c.textContent),
+        marks: [...r.querySelectorAll('mark')].map((m) => m.textContent),
+        hostileShownAsText: r.textContent.includes('<img src=x onerror=') && r.textContent.includes('<script>'),
+        pwned: window.__pwned ?? null,
+      };
+    })()`;
+    const reader = await evaluate(testPanel, readerState);
+    record(
+      'read',
+      'Read mode: quotes as cards with source link and yellow mark',
+      reader.visible && reader.cards >= 2 && reader.sources.includes('— example.org ↗') && reader.marks.includes('Marked quote'),
+      { cards: reader.cards, sources: reader.sources, marks: reader.marks },
+    );
+    record(
+      'read',
+      'Hostile HTML renders as text: no extra elements, no handlers, nothing ran',
+      reader.unexpected.length === 0 && reader.withHandlers === 0 && reader.hostileShownAsText && reader.pwned === null,
+      { unexpected: reader.unexpected, withHandlers: reader.withHandlers, pwned: reader.pwned },
+    );
+    record('read', 'javascript: link stays text', reader.unsafeLinks.length === 0, reader.unsafeLinks);
+    record('read', 'Non-web cite source shown as text', reader.sources.includes('— chrome://version/'), reader.sources);
+    await screenshot(testPanel, '6-read.png');
+
+    const cardsBefore = reader.cards;
+    await runOn(chromeTab, 'cite', { selectionText: 'Arrived in read mode', pageUrl: 'chrome://version/', frameId: 0 });
+    await settle(700);
+    np = await activeNotepad();
+    const cardsAfter = (await evaluate(testPanel, readerState)).cards;
+    record(
+      'read',
+      'Clip arriving in Read mode shows up live, stored once',
+      cardsAfter === cardsBefore + 1 && count(np.body, 'Arrived in read mode') === 1 && (await panelValue(testPanel)) === np.body,
+      { cardsBefore, cardsAfter },
+    );
+
+    const csp = await evaluate(
+      testPanel,
+      `new Promise((resolve) => {
+        let violated = false;
+        document.addEventListener('securitypolicyviolation', () => { violated = true; }, { once: true });
+        const script = document.createElement('script');
+        script.textContent = 'window.__inlineRan = true';
+        document.body.append(script);
+        setTimeout(() => resolve({ violated, ran: window.__inlineRan === true }), 300);
+      })`,
+    );
+    record('read', 'Panel security policy blocks inline scripts', csp.violated && !csp.ran, csp);
+    await evaluate(testPanel, "document.getElementById('btn-edit').click(); true");
   } finally {
     chrome.kill();
     await server.close();

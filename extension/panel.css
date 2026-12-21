@@ -7,6 +7,8 @@
   --button: rgba(0, 0, 0, 0.06);
   --button-hover: rgba(0, 0, 0, 0.12);
   --warn: #8a1c1c;
+  --link: #0b57d0;
+  --card: rgba(255, 255, 255, 0.55);
 }
 
 /* Sticky shades: dark text on pastel in light mode, light text on deep tones in dark mode (WCAG AA). */
@@ -26,6 +28,8 @@
     --button: rgba(255, 255, 255, 0.08);
     --button-hover: rgba(255, 255, 255, 0.16);
     --warn: #ffb4ab;
+    --link: #a8c7fa;
+    --card: rgba(0, 0, 0, 0.22);
   }
   [data-color='yellow'] { --sticky: #3b3517; --sticky-head: #574d14; }
   [data-color='pink'] { --sticky: #3d2330; --sticky-head: #5a2c42; }
@@ -100,6 +104,36 @@ time { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; whit
 }
 #notepad:focus-visible { outline: none; }
 .empty { padding: 24px 12px; text-align: center; }
+
+/* Read view */
+.segmented { display: inline-flex; border-radius: 6px; overflow: hidden; margin-right: 4px; }
+.segmented button { border-radius: 0; }
+.segmented button[aria-pressed='true'] { background: var(--ink); color: var(--page); }
+.reader {
+  flex: 1 1 auto;
+  overflow: auto;
+  padding: 12px;
+  overflow-wrap: anywhere;
+  font: 14px/1.55 system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+.reader:focus-visible { outline: none; }
+.reader > :first-child { margin-top: 0; }
+.reader p { margin: 0 0 10px; }
+.reader h1, .reader h2, .reader h3, .reader h4, .reader h5, .reader h6 { margin: 14px 0 6px; line-height: 1.3; }
+.reader h1 { font-size: 18px; }
+.reader h2 { font-size: 16px; }
+.reader h3, .reader h4, .reader h5, .reader h6 { font-size: 14px; }
+.reader ul, .reader ol { margin: 0 0 10px; padding-left: 20px; }
+.reader hr { border: 0; border-top: 1px solid var(--line); margin: 14px 0; }
+.reader pre { margin: 0 0 10px; padding: 8px; border-radius: 6px; background: var(--button); overflow: auto; }
+.reader code { font: 12.5px/1.5 ui-monospace, 'SF Mono', Menlo, Consolas, monospace; }
+.reader a { color: var(--link); }
+.reader mark { background: #ffe600; color: #000; padding: 0 1px; border-radius: 2px; }
+.clip { margin: 0 0 12px; padding: 8px 10px; border-radius: 8px; background: var(--card); border-left: 3px solid var(--sticky-head); }
+.clip blockquote { margin: 0; }
+.clip blockquote p:last-child { margin-bottom: 0; }
+.clip figcaption { margin-top: 6px; color: var(--muted); font-size: 12px; }
+.reader-empty { color: var(--muted); }
 
 /* List and Trash views */
 .view { display: flex; flex-direction: column; height: 100%; }
