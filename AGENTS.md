@@ -29,7 +29,7 @@ page), copied into the notepad, or cited (quote + `(URL)`). Notepads export as M
 
 ## Commands
 
-Requires Node ≥ 22 and Google Chrome (the harness uses `CHROME_BIN`, defaulting to the macOS path).
+Requires Node ≥ 22 and Google Chrome (the harness uses `CHROME_BIN`, defaulting to the macOS app path, or `google-chrome` elsewhere; `CHROME_ARGS` adds flags).
 
 ```bash
 npm test                 # unit tests (node --test); must exit 0 before any commit
@@ -52,7 +52,7 @@ Actions are pinned to commit SHAs; Dependabot proposes updates monthly. Keep new
   `activeTab`, `scripting`. No `host_permissions`, no content scripts declared in the manifest, no
   floating toolbar (decision D4). Any change here changes the install warning; it needs a spec change first.
 - New logic gets unit tests. Never delete existing tests without the maintainer's say-so.
-- Fail loudly: log or surface errors (the panel's diagnostics list exists for this); never swallow them.
+- Fail loudly: log or surface errors (the panel shows notices for this, and the page a toast or badge); never swallow them.
 
 ## Chrome constraints the spike proved (SPEC §11)
 
