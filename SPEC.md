@@ -359,6 +359,8 @@ Spike code: `extension/` (test build), `spike/check-in-chrome.mjs` (automated, `
 
 **v1 automated run (2026-12-20, Chrome 159, `npm run spike:browser`): 45 pass, 0 fail.** Through the worker's real action handler and the real panel: cite/copy/highlight formats, page title on first clip, toast, duplicate highlight, "Select text first", highlights back after reload + toolbar, remove highlight, live panel update, typing while a clip arrives (both kept once), two panels in sync, export filename and front matter, new notepad color and target, delete + undo, Chrome pages and PDFs (shortcut message, right-click cite). Still click-only: `spike/MANUAL-CHECKS.md`.
 
+**v1 manual test (2026-12-21):** the maintainer installed the unpacked build in their own Chrome and used it in a real session: **works**. This covers the click-only triggers that automation can't press (toolbar icon, right-click menu, shortcuts) under real `activeTab` access. Results per row of `spike/MANUAL-CHECKS.md` were not reported, so individual rows (cross-origin frames, PDFs, Cmd+Z in the panel) aren't confirmed one by one.
+
 ## 12. Acceptance criteria
 
 1. Clicking the toolbar icon on any normal page opens the side panel with the active notepad. Switching tabs keeps it open and unchanged.

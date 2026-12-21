@@ -38,6 +38,12 @@ Fill in the last column as you go.
 | 13 | Type a sentence in the notepad, click on the page, clip something with Alt+Shift+C, click back at the end of the notepad, press **Cmd+Z** | Only the clip disappears; your sentence stays | |
 | 14 | On a `chrome://settings` tab, press Alt+Shift+X | ! badge, "in-note can't read this page" in the panel | |
 
+## Runs
+
+| Date | Build | Who | Outcome |
+|---|---|---|---|
+| 2026-12-21 | v1 (`90e06ef`) | Maintainer, own Chrome, real research session | Works. Rows above not reported one by one. |
+
 ## When done
 
 Paste the Result column back into the chat (or just the rows that surprised you).
