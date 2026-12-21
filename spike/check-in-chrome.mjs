@@ -79,7 +79,9 @@ async function main() {
   const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
   manifest.name += ' (test access)';
   manifest.host_permissions = ['http://127.0.0.1/*', 'http://localhost/*'];
-  delete manifest.commands;
+  // Keep the commands (without them chrome.commands is undefined and the worker fails to
+  // start), but drop their keys so the two copies don't compete for the same shortcuts.
+  for (const command of Object.values(manifest.commands)) delete command.suggested_key;
   await fs.writeFile(manifestPath, JSON.stringify(manifest, null, 2));
 
   const server = await startFixtureServer();
@@ -142,7 +144,8 @@ async function main() {
     const { id: testId } = await cdp.send('Extensions.loadUnpacked', { path: testCopy });
     const realWorker = await attachWorker(realId);
     // The test copy's worker isn't started by Chrome until it has work; its extension page has the same APIs.
-    const testWorker = (await openTab(`chrome-extension://${testId}/panel.html`, "typeof insertClip === 'function'")).session;
+    const testPanelTab = await openTab(`chrome-extension://${testId}/panel.html`, "typeof insertClip === 'function'");
+    const testWorker = testPanelTab.session;
 
     // Risks 1 and 5: what the side-panel API allows without a click.
     const self = await evaluate(realWorker, 'spikeSelfChecks()');
@@ -326,6 +329,184 @@ async function main() {
     await cdp.send('Input.insertText', { text: 'Typed.' }, panel.session);
     await evaluate(panel.session, `${notepad}.value += '\\n\\n> Clip set via value.'; true`);
     record(3, 'Rejected approach (set .value): what Cmd+Z does', null, await undo());
+
+    // ---- v1 flows, through the worker's real action handler (test copy: host access stands
+    // in for the user's click) and the real side panel page.
+    const testSw = await attachWorker(testId);
+    const testPanel = testPanelTab.session;
+    const runOn = (tab, action, info = null) =>
+      evaluate(testSw, `inNoteDebug.runAction(${JSON.stringify(action)}, ${tab}, ${JSON.stringify(info)})`);
+    const run = (action, info = null) => runOn(tabId, action, info);
+    const activeNotepad = () =>
+      evaluate(
+        testSw,
+        "chrome.storage.local.get('state').then(({ state }) => chrome.storage.local.get('np:' + state.activeId)).then((o) => Object.values(o)[0])",
+      );
+    const savedHighlights = () =>
+      evaluate(testSw, "chrome.storage.local.get(null).then((all) => Object.entries(all).filter(([k]) => k.startsWith('hl:')))");
+    const settle = (ms = 400) => new Promise((resolve) => setTimeout(resolve, ms));
+    const panelValue = (session) => evaluate(session, "document.getElementById('notepad').value");
+    const count = (haystack, needle) => haystack.split(needle).length - 1;
+    const pageUrl = `${base}/page.html`;
+    const reloadPage = async () => {
+      await inPage('window.__beforeReload = true');
+      await cdp.send('Page.reload', {}, page.session);
+      await waitFor(() => inPage(pageReady), 'reload');
+      await installSelectHelper();
+    };
+
+    await reloadPage();
+    await inPage("__select('p1', 'Sea levels', 'p1', '2018.')");
+    let outcome = await run('cite');
+    let np = await activeNotepad();
+    const citeLine = `> Sea levels rose 3.7 mm per year between 2006 and 2018. (${pageUrl})`;
+    record('v1', 'Cite: quote + (URL) appended to the active notepad', np.body.endsWith(citeLine), { outcome, tail: np.body.slice(-120) });
+    record('v1', 'Notepad takes the page title on its first clip', np.pageTitle === 'Fixture: Sea level rise', np.pageTitle);
+    record('v1', 'Toast shown on the page', await inPage("Boolean(document.getElementById('in-note-toast-host'))"), outcome.text);
+
+    await inPage("__select('p1', 'Sea levels', 'li2', 'Glacier melt')");
+    outcome = await run('copy');
+    np = await activeNotepad();
+    record('v1', 'Copy: multi-paragraph quote, no URL', np.body.endsWith('> Thermal expansion\n> Glacier melt') && np.body.includes('> Warming oceans'), np.body.slice(-200));
+
+    await inPage("__select('dupB', 'The same', 'dupB', 'twice.')");
+    outcome = await run('highlight');
+    np = await activeNotepad();
+    record('v1', 'Highlight: ==marked== quote + (URL)', np.body.endsWith(`> ==The same sentence appears twice.== (${pageUrl})`), np.body.slice(-120));
+    let saved = await savedHighlights();
+    record('v1', 'Highlight saved for this page', saved.length === 1 && saved[0][1].length === 1, saved.map(([k, v]) => `${k}: ${v.length}`));
+    let paintedNow = await agent('describePainted');
+    record('v1', 'Highlight painted on the selected copy', paintedNow.length === 1 && paintedNow[0].parentId === 'dupB', paintedNow);
+    outcome = await run('highlight');
+    record('v1', 'Same text again: "Already highlighted", nothing written', outcome.text === 'Already highlighted' && (await activeNotepad()).rev === np.rev, outcome);
+    await clearSelection();
+    outcome = await run('copy');
+    record('v1', 'Shortcut with no selection: "Select text first"', outcome.text === 'Select text first', outcome);
+
+    await reloadPage();
+    record('v1', 'After reload, before any in-note action: nothing painted', ((await agent('describePainted').catch(() => null)) ?? []).length === 0, 'D4');
+    outcome = await run('open');
+    paintedNow = await agent('describePainted');
+    record('v1', 'Toolbar/open re-applies saved highlights', paintedNow.length === 1 && paintedNow[0].parentId === 'dupB', { outcome, paintedNow });
+    await inPage("__select('dupB', 'same', 'dupB', 'sentence')");
+    outcome = await run('remove');
+    saved = await savedHighlights();
+    record('v1', 'Remove highlight touching the selection', outcome.text === 'Removed 1 highlight' && saved.length === 0, outcome);
+    await clearSelection();
+
+    await settle();
+    np = await activeNotepad();
+    record('v1', 'Open panel shows clips as they arrive', (await panelValue(testPanel)) === np.body, (await panelValue(testPanel)).slice(-80));
+
+    // Typing in the panel while a clip arrives, before the 400 ms autosave.
+    await cdp.send('Target.activateTarget', { targetId: testPanelTab.targetId });
+    await evaluate(testPanel, "(() => { const t = document.getElementById('notepad'); t.focus(); t.setSelectionRange(t.value.length, t.value.length); return true; })()");
+    await cdp.send('Input.insertText', { text: '\n\nMy typed thought.' }, testPanel);
+    const typedLocally = (await panelValue(testPanel)).endsWith('My typed thought.');
+    await inPage("__select('p2', 'Warming', 'p2', 'water.')");
+    const raceOutcome = await run('cite');
+    await settle(1200);
+    np = await activeNotepad();
+    const typedClip = `> Warming oceans expand, and melting ice adds water. (${pageUrl})`;
+    const raceValue = await panelValue(testPanel);
+    record(
+      'v1',
+      'Typing + clip at the same moment: both kept once, panel = storage',
+      count(np.body, 'My typed thought.') === 1 && count(np.body, typedClip) === 1 && raceValue === np.body,
+      { typedLocally, raceOutcome, typed: count(np.body, 'My typed thought.'), clip: count(np.body, typedClip), panelMatches: raceValue === np.body, tail: np.body.slice(-140) },
+    );
+    await cdp.send('Target.activateTarget', { targetId: page.targetId });
+
+    const panel2 = await openTab(`chrome-extension://${testId}/panel.html`, "document.getElementById('notepad').value.length > 0");
+    await inPage("__select('dark', 'Dark section', 'dark', 'contrast.')");
+    await run('copy');
+    await settle();
+    np = await activeNotepad();
+    const [v1, v2] = [await panelValue(testPanel), await panelValue(panel2.session)];
+    record(
+      'v1',
+      'Two panels open: clip written once, both panels in sync',
+      count(np.body, '> Dark section paragraph for contrast.') === 1 && v1 === np.body && v2 === np.body,
+      { panel1: v1 === np.body, panel2: v2 === np.body },
+    );
+    await cdp.send('Target.closeTarget', { targetId: panel2.targetId });
+
+    const exported = await evaluate(
+      testPanel,
+      `(async () => {
+        let captured = null;
+        const original = HTMLAnchorElement.prototype.click;
+        HTMLAnchorElement.prototype.click = function () { captured = { name: this.download, href: this.href }; };
+        document.getElementById('btn-export').click();
+        await new Promise((r) => setTimeout(r, 600));
+        HTMLAnchorElement.prototype.click = original;
+        return captured && { name: captured.name, text: await (await fetch(captured.href)).text() };
+      })()`,
+    );
+    record(
+      'v1',
+      'Export: filename and front matter per SPEC §6',
+      /^\d{4}-\d{2}-\d{2} \d{4} Fixture Sea level rise\.md$/.test(exported?.name) &&
+        exported.text.startsWith('---\ntitle: "Fixture: Sea level rise"\ncreated: ') &&
+        exported.text.includes(`\n# Fixture: Sea level rise\n\n`) &&
+        exported.text.includes(citeLine),
+      { name: exported?.name, head: exported?.text.slice(0, 120) },
+    );
+
+    const first = await activeNotepad();
+    await evaluate(testPanel, "document.getElementById('btn-new').click(); true");
+    await settle();
+    const second = await activeNotepad();
+    const firstNow = await evaluate(testSw, `chrome.storage.local.get('np:${first.id}').then((o) => Object.values(o)[0])`);
+    record(
+      'v1',
+      'New notepad: next color, becomes active, previous kept unchanged',
+      second.id !== first.id && second.color === 'pink' && first.color === 'yellow' && firstNow.body === first.body,
+      { first: first.color, second: second.color },
+    );
+    await inPage("__select('li1', 'Thermal', 'li1', 'expansion')");
+    await run('cite');
+    const secondNow = await activeNotepad();
+    record('v1', 'Clips go to the new notepad, titled from the page', secondNow.id === second.id && secondNow.body === `> Thermal expansion (${pageUrl})` && secondNow.pageTitle === 'Fixture: Sea level rise', secondNow.body);
+
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 360, height: 640, deviceScaleFactor: 2, mobile: false }, testPanel);
+    await settle();
+    await screenshot(testPanel, '3-panel.png');
+
+    await evaluate(testPanel, "document.getElementById('btn-delete').click(); true");
+    await settle();
+    let afterDelete = await activeNotepad();
+    const snackbar = await evaluate(testPanel, "!document.getElementById('snackbar').hidden");
+    record('v1', 'Delete: moves to Trash, previous notepad becomes active, Undo offered', afterDelete.id === first.id && snackbar, { active: afterDelete.id === first.id, snackbar });
+    await evaluate(testPanel, "document.getElementById('snack-undo').click(); true");
+    await settle();
+    afterDelete = await activeNotepad();
+    record('v1', 'Undo restores it as the active notepad', afterDelete.id === second.id && !afterDelete.deletedAt, afterDelete.id === second.id);
+
+    await evaluate(testPanel, "document.getElementById('btn-list').click(); true");
+    await settle();
+    await screenshot(testPanel, '4-list.png');
+    await evaluate(testPanel, "document.getElementById('btn-back-list').click(); true");
+    await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] }, testPanel);
+    await settle();
+    await screenshot(testPanel, '5-panel-dark.png');
+
+    const chromeTab = await evaluate(testSw, "chrome.tabs.create({ url: 'chrome://version', active: false }).then((t) => t.id)");
+    await settle(800);
+    outcome = await runOn(chromeTab, 'cite');
+    record('v1', 'Chrome page, shortcut: "in-note can\'t read this page"', outcome.text === "in-note can't read this page", outcome);
+    outcome = await runOn(chromeTab, 'cite', { selectionText: 'Google Chrome', pageUrl: 'chrome://version/', frameId: 0 });
+    np = await activeNotepad();
+    record('v1', 'Chrome page, right-click: cited from the menu text', np.body.endsWith('> Google Chrome (chrome://version/)'), { outcome, tail: np.body.slice(-60) });
+
+    const pdfUrl = `${base}/sample.pdf`;
+    const pdfTab = await evaluate(testSw, `chrome.tabs.create({ url: ${JSON.stringify(pdfUrl)}, active: false }).then((t) => t.id)`);
+    await settle(1500);
+    outcome = await runOn(pdfTab, 'copy');
+    record('v1', 'PDF, shortcut: "Use right-click on PDFs"', outcome.text === 'Use right-click on PDFs', outcome);
+    outcome = await runOn(pdfTab, 'cite', { selectionText: 'PDF line one', pageUrl: pdfUrl, frameId: 0 });
+    np = await activeNotepad();
+    record('v1', 'PDF, right-click: cited with the PDF address', np.body.endsWith(`> PDF line one (${pdfUrl})`), { outcome, tail: np.body.slice(-80) });
   } finally {
     chrome.kill();
     await server.close();

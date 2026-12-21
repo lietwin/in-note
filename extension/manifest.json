@@ -1,16 +1,20 @@
 {
   "manifest_version": 3,
-  "name": "in-note (spike)",
-  "version": "0.0.1",
-  "description": "Spike build: tests the risky Chrome APIs from SPEC.md section 11.",
+  "name": "in-note",
+  "version": "1.0.0",
+  "description": "Sticky notepads in Chrome's side panel: highlight, copy and cite from any page, export as Markdown.",
   "minimum_chrome_version": "116",
   "incognito": "not_allowed",
   "permissions": ["sidePanel", "storage", "unlimitedStorage", "contextMenus", "activeTab", "scripting"],
   "background": { "service_worker": "background.js", "type": "module" },
   "side_panel": { "default_path": "panel.html" },
-  "action": { "default_title": "Open in-note" },
+  "action": {
+    "default_title": "Open in-note",
+    "default_icon": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png" }
+  },
+  "icons": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png", "128": "icons/icon128.png" },
   "commands": {
-    "_execute_action": { "suggested_key": { "default": "Alt+Shift+N" } },
+    "_execute_action": { "suggested_key": { "default": "Alt+Shift+N" }, "description": "Open the notepad" },
     "highlight": { "suggested_key": { "default": "Alt+Shift+H" }, "description": "Highlight selection" },
     "copy": { "suggested_key": { "default": "Alt+Shift+C" }, "description": "Copy selection to notepad" },
     "cite": { "suggested_key": { "default": "Alt+Shift+X" }, "description": "Cite selection to notepad" }

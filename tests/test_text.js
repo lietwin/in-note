@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeSelectionText, formatClip, clipSeparator } from '../extension/lib/text.js';
+import { normalizeSelectionText, formatClip, clipSeparator, escapeLineStart } from '../extension/lib/text.js';
 
 test('normalizeSelectionText keeps line breaks and collapses spaces', () => {
   assert.equal(normalizeSelectionText('  Sea   levels\trose \r\nby 3.7 mm  '), 'Sea levels rose\nby 3.7 mm');
@@ -45,4 +45,29 @@ test('clipSeparator leaves exactly one blank line before a clip', () => {
   assert.equal(clipSeparator('note'), '\n\n');
   assert.equal(clipSeparator('note\n'), '\n');
   assert.equal(clipSeparator('note\n\n'), '');
+});
+
+test('escapeLineStart keeps Markdown structure characters as text', () => {
+  assert.equal(escapeLineStart('# Title'), '\\# Title');
+  assert.equal(escapeLineStart('- item'), '\\- item');
+  assert.equal(escapeLineStart('* item'), '\\* item');
+  assert.equal(escapeLineStart('+ item'), '\\+ item');
+  assert.equal(escapeLineStart('> quoted'), '\\> quoted');
+  assert.equal(escapeLineStart('| a | b |'), '\\| a | b |');
+  assert.equal(escapeLineStart('```js'), '\\```js');
+  assert.equal(escapeLineStart('---'), '\\---');
+  assert.equal(escapeLineStart('12. Twelfth'), '12\\. Twelfth');
+  assert.equal(escapeLineStart('3) Third'), '3\\) Third');
+});
+
+test('escapeLineStart leaves ordinary lines alone', () => {
+  assert.equal(escapeLineStart('Sea levels rose.'), 'Sea levels rose.');
+  assert.equal(escapeLineStart('-5 degrees'), '-5 degrees');
+  assert.equal(escapeLineStart('2026 was warm.'), '2026 was warm.');
+  assert.equal(escapeLineStart('#hashtag'), '\\#hashtag');
+});
+
+test('formatClip escapes structure inside quotes, before marking', () => {
+  assert.equal(formatClip('# Heading\n- point', { url: 'https://e.org' }), '> \\# Heading\n> \\- point (https://e.org)');
+  assert.equal(formatClip('# Heading', { marked: true }), '> ==\\# Heading==');
 });

@@ -1,5 +1,5 @@
-// Page-side helper, injected on demand (activeTab) after anchor.js.
-// Publishes globalThis.__inNoteAgent in the extension's isolated world.
+// Page-side helper, injected on demand (activeTab) after anchor.js, into every frame Chrome
+// allows. Publishes globalThis.__inNoteAgent in the extension's isolated world.
 (() => {
   if (globalThis.__inNoteAgent) return;
 
@@ -7,11 +7,16 @@
   const SKIPPED_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEXTAREA', 'INPUT', 'SELECT', 'TEMPLATE']);
   const TEXT_INPUT_TYPES = new Set(['text', 'search', 'url', 'email', 'tel', '']);
 
+  // Highlights in a sub-frame are stored with that frame's address; top-frame ones with null.
+  const isTop = window === window.top;
+  const frameKey = isTop ? null : location.href.split('#')[0];
+
   // Flat text of the page's light DOM, with each text node's start offset.
   function buildIndex() {
     const nodes = [];
     const starts = [];
     let text = '';
+    if (!document.body) return { nodes, starts, text };
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
       acceptNode: (node) =>
         node.parentElement && SKIPPED_TAGS.has(node.parentElement.tagName)
@@ -54,8 +59,24 @@
     return range;
   }
 
+  function quotesForThisFrame(quotes) {
+    return quotes.filter((quote) => (quote.frameKey ?? null) === frameKey);
+  }
+
+  function selectedRange() {
+    const selection = getSelection();
+    if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return null;
+    return selection.getRangeAt(0);
+  }
+
   function getSelectionInfo() {
-    const base = { href: location.href, title: document.title };
+    const base = {
+      href: location.href,
+      title: document.title,
+      isTop,
+      isPdf: document.contentType === 'application/pdf',
+      hasFocus: document.hasFocus(),
+    };
     const el = document.activeElement;
     const isTextField =
       el && (el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && TEXT_INPUT_TYPES.has(el.type)));
@@ -66,27 +87,49 @@
     return { ...base, text: selection ? selection.toString() : '', inField: false };
   }
 
-  function captureQuote() {
-    const selection = getSelection();
-    if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return { error: 'no-selection' };
+  /** Saved form of the current selection, or { error } / { duplicate } (SPEC §5.3). */
+  function captureQuote(existing = []) {
+    const range = selectedRange();
+    if (!range) return { error: 'no-selection' };
     const index = buildIndex();
-    const offsets = rangeToOffsets(index, selection.getRangeAt(0));
+    const offsets = rangeToOffsets(index, range);
     if (!offsets) return { error: 'not-in-page-text' };
-    return { quote: globalThis.InNoteAnchor.buildQuote(index.text, offsets.start, offsets.end) };
+    for (const quote of quotesForThisFrame(existing)) {
+      const hit = globalThis.InNoteAnchor.locate(index.text, quote);
+      if (hit && hit.start === offsets.start && hit.end === offsets.end) return { duplicate: true };
+    }
+    const quote = globalThis.InNoteAnchor.buildQuote(index.text, offsets.start, offsets.end);
+    return { quote: { ...quote, frameKey } };
   }
 
+  /** Paints this frame's saved highlights. Returns how many were placed and missed. */
   function paint(quotes) {
-    if (!('highlights' in CSS)) return { error: 'css-highlight-api-missing' };
+    if (!('highlights' in CSS)) return { error: 'css-highlight-api-missing', placed: 0, missed: 0 };
     const index = buildIndex();
     const ranges = [];
     let missed = 0;
-    for (const quote of quotes) {
+    for (const quote of quotesForThisFrame(quotes)) {
       const hit = globalThis.InNoteAnchor.locate(index.text, quote);
       if (hit) ranges.push(offsetsToRange(index, hit.start, hit.end));
       else missed++;
     }
     CSS.highlights.set(HIGHLIGHT_NAME, new Highlight(...ranges));
     return { placed: ranges.length, missed };
+  }
+
+  /** Ids of saved highlights in this frame that touch the current selection. */
+  function touching(quotes) {
+    const range = selectedRange();
+    if (!range) return { error: 'no-selection', ids: [] };
+    const index = buildIndex();
+    const selected = rangeToOffsets(index, range);
+    if (!selected) return { ids: [] };
+    const ids = [];
+    for (const quote of quotesForThisFrame(quotes)) {
+      const hit = globalThis.InNoteAnchor.locate(index.text, quote);
+      if (hit && hit.start <= selected.end && hit.end >= selected.start) ids.push(quote.id);
+    }
+    return { ids };
   }
 
   // For the test harness: what is currently painted.
@@ -100,5 +143,5 @@
     }));
   }
 
-  globalThis.__inNoteAgent = Object.freeze({ getSelectionInfo, captureQuote, paint, describePainted });
+  globalThis.__inNoteAgent = Object.freeze({ getSelectionInfo, captureQuote, paint, touching, describePainted });
 })();

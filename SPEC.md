@@ -1,6 +1,6 @@
 # in-note: Chrome side-panel notepad with highlight, copy and cite
 
-**Status:** spec v1.1: revised after grilling, plus spike results in §11 (2026-12-20)
+**Status:** spec v1.2: v1 built (`extension/`, 2026-12-20); spike and v1 automated results in §11
 **Goal (one sentence):** While reading any web page in Chrome, I can keep sticky-style notepads open in the side panel across tabs, send selected text into them (copy, cite, or highlight in yellow) and export them as Markdown.
 
 ---
@@ -55,7 +55,7 @@
 | Open | Toolbar icon click, the "Open notepad" shortcut, or right-click ▸ in-note ▸ Open notepad. Each of these also re-applies saved highlights on the current page (§5.3). |
 | Across tabs | The panel is global (one panel definition for all tabs), so it stays open while switching tabs in a window. |
 | Across windows | Chrome opens the side panel per window. A second window needs its own click. Both panels show the same active notepad and stay in sync. |
-| Close | The panel's own close button (Chrome's), and the toolbar icon toggles it: `sidePanel.close()` exists in Chrome 159 (spike, §11). Confirm its minimum Chrome version first. |
+| Close | The panel's own close button (Chrome's). **v1:** the toolbar icon only opens. Toggling with `sidePanel.close()` (exists in Chrome 159, §11) waits until its minimum Chrome version is confirmed. |
 | Restart | The panel is closed after a browser restart. Reopening shows the last active notepad. |
 | Width | Chrome lets the user resize it. Layout must work from 320 px. |
 
@@ -220,15 +220,16 @@ My note: compare with the IPCC AR6 figure.
 ## 7. Data and storage
 
 ```
-Notepad   { id, title, titleSource: "page" | "user" | null, color,
+Notepad   { id, userTitle (typed, or null), pageTitle (source page, or null), color,
             createdAt (UTC ms), createdTz (IANA name), updatedAt,
-            body (Markdown string), deletedAt? }
-Highlight { id, pageKey, url, exact, prefix, suffix, startHint,
-            createdAt, notepadId }
-State     { activeNotepadId, colorCursor }
+            body (Markdown string), rev, writer, deletedAt? }
+Highlight { id, exact, prefix, suffix, startHint, frameKey (null = top page),
+            url, createdAt }                       stored as hl:<pageKey> → Highlight[]
+State     { activeId, colorCursor }                stored as state; notepads as np:<id>
 ```
 
 - One storage entry per notepad and per page's highlights, so a keystroke rewrites one notepad, not everything.
+- Shown title = `userTitle`, else `pageTitle`, else "Untitled" (§4.1). `rev` and `writer` let the panel tell its own saves from clips and other windows (§4.5).
 - `chrome.storage.local` with `unlimitedStorage` (the default cap is 10 MB).
 - **Uninstalling the extension deletes every note.** Chrome does this and it can't be prevented. Mitigation: **Export all** is one click away in List view, and the uninstall risk is stated there. Restore by importing is v2 (§10).
 - The background worker can be stopped by Chrome at any time (Manifest V3). No state may live only in memory. Menus are registered on install and update.
@@ -355,6 +356,8 @@ Spike code: `extension/` (test build), `spike/check-in-chrome.mjs` (automated, `
 | 4 | Painted highlights on live pages | **Pass** for: text across bold/inline tags, the right one of two identical sentences, black-on-yellow on dark backgrounds, same-origin frames, re-placing after reload, edited text reported as couldn't-place. **Re-render:** highlights on replaced text vanish until the next in-note action, then come back (as designed). **Web components (shadow DOM):** Copy/Cite read the text, but a highlight can't be captured there. v1 records the quote only. **Note:** the page's own scripts can see in-note's highlight layer (harmless, but a page could clear it). | Cross-origin frames (check 10). |
 | 5 | Toggle-close from the toolbar icon | `chrome.sidePanel.close()` **exists in Chrome 159**, so the icon can toggle. Before relying on it: confirm the first Chrome version that has it, or raise `minimum_chrome_version`. | No |
 | 6 | No-warning install | **Pass.** Chrome accepts the manifest and reports **no permission warnings** for the §8 set. Without a user action the extension is refused access to pages, which confirms D4. | No |
+
+**v1 automated run (2026-12-20, Chrome 159, `npm run spike:browser`): 45 pass, 0 fail.** Through the worker's real action handler and the real panel: cite/copy/highlight formats, page title on first clip, toast, duplicate highlight, "Select text first", highlights back after reload + toolbar, remove highlight, live panel update, typing while a clip arrives (both kept once), two panels in sync, export filename and front matter, new notepad color and target, delete + undo, Chrome pages and PDFs (shortcut message, right-click cite). Still click-only: `spike/MANUAL-CHECKS.md`.
 
 ## 12. Acceptance criteria
 
