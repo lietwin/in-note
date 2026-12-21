@@ -157,6 +157,8 @@ Menu items are labelled "Copy **to notepad**" / "Cite **to notepad**" so they ar
 Text rules:
 - Line breaks from the page are kept. Runs of spaces are collapsed. Leading and trailing blank lines are trimmed. Zero-width characters are removed. At most one blank line in a row.
 - Characters at the start of a quoted line that Markdown would read as structure (`#`, `-`, `*`, `+`, `1.`, `>`, `|`, fenced code markers) are escaped with `\`. That way a quoted "# Title" stays text instead of becoming a heading.
+- Markup inside quoted page text is neutralised, so a quote never becomes live HTML, a remote image (tracking pixel) or a wiki link when the export is opened in Obsidian, GitHub or similar: tag-like `<` (before a letter, `/`, `!` or `?`) becomes `\<`, `![` becomes `!\[`, `[[` becomes `\[[`. Backslashes before punctuation are doubled first, so page text can't cancel these escapes. Text you type yourself is never changed.
+- Page titles are trimmed and cut to 500 characters (with "…") before they're stored; any page controls its own title.
 - No length cap. Very large selections (e.g. select-all) are clipped in full, and the toast shows the character count.
 
 URL rules (Cite and Highlight):
@@ -285,6 +287,7 @@ State     { activeId, colorCursor }                stored as state; notepads as 
 | Text inside web components (shadow DOM) | Copy and Cite work. Highlight records the quote in the notepad but can't mark the page (spike-tested gap). |
 | Canvas-drawn pages (Google Docs, Figma) | Chrome exposes no selection there. "Nothing to clip". Known limitation. |
 | Quoted text starts with `#`, `-`, `>` | Escaped so it stays text (§5.2). |
+| Quoted text contains `<img onerror=…>`, `![](tracker)` or `[[note]]` | Escaped (§5.2): shown as text, never live markup, a remote image or a wiki link in any Markdown app. |
 
 ### URLs and citing
 | Case | Behavior |
