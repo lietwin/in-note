@@ -37,6 +37,8 @@ Fill in the last column as you go.
 | 12 | On the PDF, select a line and press **Alt+Shift+X** | "Use right-click on PDFs" | |
 | 13 | Type a sentence in the notepad, click on the page, clip something with Alt+Shift+C, click back at the end of the notepad, press **Cmd+Z** | Only the clip disappears; your sentence stays | |
 | 14 | On a `chrome://settings` tab, press Alt+Shift+X | ! badge, "in-note can't read this page" in the panel | |
+| 17 | Notepads → **Back up all**, then open the downloaded `.zip` in Finder | `in-note.json`, `in-note.md` and a `notepads/` folder with one `.md` per notepad | |
+| 18 | Remove in-note at `chrome://extensions`, load it again, then Notepads → **Import…** the backup | All notepads, the Trash and highlights are back; notice "Imported: … added" | |
 
 ## Runs
 

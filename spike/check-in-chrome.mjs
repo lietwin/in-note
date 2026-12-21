@@ -512,6 +512,127 @@ async function main() {
     outcome = await runOn(pdfTab, 'cite', { selectionText: 'PDF line one', pageUrl: pdfUrl, frameId: 0 });
     np = await activeNotepad();
     record('v1', 'PDF, right-click: cited with the PDF address', np.body.endsWith(`> PDF line one (${pdfUrl})`), { outcome, tail: np.body.slice(-80) });
+
+    // ---- Backup and import (SPEC §6, D16, D17). Start with a highlight and a notepad in the
+    // Trash, so the round trip covers both.
+    await inPage("__select('p1', 'Sea levels', 'p1', '2018.')");
+    await run('highlight');
+    await clearSelection();
+    await evaluate(
+      testPanel,
+      `(async () => {
+        const send = async (message) => {
+          const reply = await chrome.runtime.sendMessage(message);
+          if (!reply.ok) throw new Error(reply.error);
+          return reply.result;
+        };
+        const keep = inNotePanel.state().activeId;
+        const id = await send({ op: 'newNotepad' });
+        await send({ op: 'save', id, baseRev: 0, baseBody: '', body: 'A notepad in the Trash', writeId: 'harness' });
+        await send({ op: 'trash', id });
+        await send({ op: 'activate', id: keep });
+        return true;
+      })()`,
+    );
+    await settle(500);
+    const storageSnapshot = () => evaluate(testSw, 'chrome.storage.local.get(null).then((all) => JSON.stringify(all, Object.keys(all).sort()))');
+    const storedCounts = () =>
+      evaluate(
+        testSw,
+        `chrome.storage.local.get(null).then((all) => {
+          const np = Object.entries(all).filter(([k]) => k.startsWith('np:')).map(([, v]) => v);
+          return { notepads: np.length, trashed: np.filter((n) => n.deletedAt).length, pages: Object.keys(all).filter((k) => k.startsWith('hl:')).length,
+                   bodies: Object.fromEntries(np.map((n) => [n.id, n.body])) };
+        })`,
+      );
+    const before = await storedCounts();
+    const backup = await evaluate(
+      testPanel,
+      `(async () => {
+        const b = await inNotePanel.backupZip();
+        window.__backupBytes = b.bytes;
+        const { unzip } = await import('./lib/zip.js');
+        const entries = await unzip(b.bytes);
+        const data = JSON.parse(new TextDecoder().decode(entries.find((e) => e.path === 'in-note.json').data));
+        window.__backupJson = data;
+        return { filename: b.filename, paths: entries.map((e) => e.path), notepads: data.notepads.length,
+                 trashed: data.notepads.filter((n) => n.deletedAt).length, pages: Object.keys(data.highlights).length };
+      })()`,
+    );
+    record(
+      'backup',
+      'Back up all: one zip with in-note.json (Trash and highlights included) and Markdown files',
+      /^in-note backup \d{4}-\d\d-\d\d \d{4}\.zip$/.test(backup.filename) &&
+        backup.paths.includes('in-note.json') && backup.paths.includes('in-note.md') && backup.paths.some((p) => p.startsWith('notepads/')) &&
+        backup.notepads === before.notepads && backup.trashed === before.trashed && before.trashed > 0 && backup.pages === before.pages && before.pages > 0,
+      { backup, before: { notepads: before.notepads, trashed: before.trashed, pages: before.pages } },
+    );
+
+    await evaluate(testSw, 'chrome.storage.local.clear().then(() => true)');
+    await settle(500);
+    const restored = await evaluate(testPanel, "inNotePanel.importFile(new File([window.__backupBytes], 'backup.zip', { type: 'application/zip' }))");
+    await settle(500);
+    const after = await storedCounts();
+    const notice = await evaluate(testPanel, "document.getElementById('notice').textContent");
+    record(
+      'backup',
+      'Import into an empty in-note restores everything',
+      restored.added === before.notepads && after.notepads === before.notepads && after.trashed === before.trashed &&
+        after.pages === before.pages && JSON.stringify(after.bodies) === JSON.stringify(before.bodies),
+      { restored, notice, after: { notepads: after.notepads, trashed: after.trashed, pages: after.pages } },
+    );
+    const panelShows = await evaluate(testPanel, "document.getElementById('notepad').value.length > 0 && !document.getElementById('notepad').hidden");
+    record('backup', 'Panel shows a notepad again after restoring', panelShows === true);
+
+    const again = await evaluate(testPanel, "inNotePanel.importFile(new File([window.__backupBytes], 'backup.zip'))");
+    record('backup', 'Importing the same backup twice changes nothing', again.added === 0 && again.updated === 0 && again.keptInTrash === 0 && again.highlights === 0, again);
+
+    const conflict = await evaluate(
+      testPanel,
+      `(async () => {
+        const data = structuredClone(window.__backupJson);
+        const live = data.notepads.find((n) => !n.deletedAt);
+        live.body += '\\n\\nEdited on another computer';
+        live.updatedAt = Date.now() + 365 * 86400000;
+        const summary = await inNotePanel.importFile(new File([JSON.stringify(data)], 'in-note.json', { type: 'application/json' }));
+        return { summary, id: live.id };
+      })()`,
+    );
+    await settle(500);
+    const afterConflict = await storedCounts();
+    record(
+      'backup',
+      'Conflicting import: newer copy wins, ours kept in Trash, future date clamped',
+      conflict.summary.updated === 1 && conflict.summary.keptInTrash === 1 &&
+        afterConflict.bodies[conflict.id].endsWith('Edited on another computer') && afterConflict.trashed === after.trashed + 1 &&
+        Object.values(afterConflict.bodies).includes(before.bodies[conflict.id]),
+      conflict.summary,
+    );
+
+    const untouched = await storageSnapshot();
+    const hostile = await evaluate(
+      testPanel,
+      `(async () => {
+        const data = '{"format":"in-note-backup","version":1,"notepads":[],"highlights":{"__proto__":[{"id":"x"}]}}';
+        try {
+          await inNotePanel.importFile(new File([data], 'evil.json'));
+          return { refused: false };
+        } catch (error) {
+          return { refused: true, message: error.message, notice: document.getElementById('notice').textContent, polluted: ({}).id ?? null };
+        }
+      })()`,
+    );
+    const broken = await evaluate(
+      testPanel,
+      `inNotePanel.importFile(new File([window.__backupBytes.slice(0, 200)], 'broken.zip')).then(() => ({ refused: false }), (e) => ({ refused: true, message: e.message }))`,
+    );
+    record(
+      'backup',
+      'Hostile or broken backup refused with a message; storage unchanged',
+      hostile.refused && /forbidden key/.test(hostile.notice) && hostile.polluted === null && broken.refused && (await storageSnapshot()) === untouched,
+      { hostile, broken },
+    );
+    await screenshot(testPanel, '6-import.png');
   } finally {
     chrome.kill();
     await server.close();
