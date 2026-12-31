@@ -50,6 +50,8 @@ Change the shortcuts at `chrome://extensions/shortcuts`.
   notepad still works for typing.
 - **Notes live only in this Chrome profile.** Removing the extension deletes them, so use
   **Back up all** before uninstalling, and **Import** to restore. Deleted notepads stay in the Trash for 30 days.
+- **Highlights are kept apart from notepads.** Deleting a notepad, even forever, doesn't delete the highlights
+  you made on pages. Remove those on the page: right-click → in-note.
 
 ## Develop
 

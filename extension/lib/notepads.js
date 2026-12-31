@@ -45,6 +45,36 @@ export function isEmptyNotepad(notepad) {
   return !notepad.userTitle && notepad.body.trim() === '';
 }
 
+/**
+ * Stores new text in `notepad`. When a notepad without a typed title loses all its text, the
+ * text it had is kept in `clearedBody`, because leaving it would otherwise discard the notepad
+ * with no way back (SPEC §4.4). Any new text, or a typed title, drops it again.
+ */
+export function setBody(notepad, body) {
+  if (body.trim() !== '' || notepad.userTitle) delete notepad.clearedBody;
+  else if (notepad.body.trim() !== '') notepad.clearedBody = notepad.body;
+  notepad.body = body;
+}
+
+/** Marks `notepad` as deleted. An emptied one goes to the Trash with the text it had. */
+export function moveToTrash(notepad, now) {
+  if (notepad.clearedBody) {
+    notepad.body = notepad.clearedBody;
+    notepad.rev += 1;
+    notepad.writer = null;
+    delete notepad.clearedBody;
+  }
+  notepad.deletedAt = now;
+}
+
+/** What "Delete forever" asks. Highlights are stored apart from notepads (D13), so it says so. */
+export function purgeQuestion(notepad) {
+  return (
+    `Delete "${displayTitle(notepad)}" forever? This can't be undone.\n\n` +
+    'Highlights you made on web pages are not deleted: in-note keeps their text and the page address until you remove them on that page.'
+  );
+}
+
 export function nextColor(cursor) {
   return COLORS[(cursor + 1) % COLORS.length];
 }

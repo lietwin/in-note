@@ -488,6 +488,27 @@ async function main() {
     afterDelete = await activeNotepad();
     record('v1', 'Undo restores it as the active notepad', afterDelete.id === second.id && !afterDelete.deletedAt, afterDelete.id === second.id);
 
+    // Emptying a notepad and leaving it must never destroy its text (SPEC §4.4).
+    const stored = (id) => evaluate(testSw, `chrome.storage.local.get('np:${id}').then((o) => Object.values(o)[0] ?? null)`);
+    const clearEditor = "(() => { const t = document.getElementById('notepad'); t.value = ''; t.dispatchEvent(new Event('input')); })();";
+    await evaluate(testPanel, `${clearEditor} document.getElementById('btn-new').click(); true`);
+    await settle();
+    const emptied = await stored(second.id);
+    const fresh = await activeNotepad();
+    const offered = await evaluate(testPanel, "!document.getElementById('snackbar').hidden && document.getElementById('snack-text').textContent");
+    record('v1', 'Emptied notepad, then New: its text is in the Trash, Undo offered', Boolean(emptied?.deletedAt) && emptied.body === secondNow.body && fresh.body === '' && String(offered).includes('moved to Trash'), { body: emptied?.body, offered });
+    await evaluate(testPanel, "document.getElementById('snack-undo').click(); true");
+    await settle();
+    const undone = await activeNotepad();
+    const editorText = await evaluate(testPanel, "document.getElementById('notepad').value");
+    record('v1', 'Undo brings the text back; the unused new notepad is discarded', undone.id === second.id && undone.body === secondNow.body && editorText === secondNow.body && (await stored(fresh.id)) === null, editorText);
+    await evaluate(testPanel, `${clearEditor} inNotePanel.save().then(() => chrome.runtime.sendMessage({ op: 'activate', id: '${first.id}' })).then(() => true)`);
+    await settle();
+    const leftBehind = await stored(second.id);
+    record('v1', 'Emptied notepad, then another one opened: its text is in the Trash', Boolean(leftBehind?.deletedAt) && leftBehind.body === secondNow.body, leftBehind?.body);
+    await evaluate(testPanel, `chrome.runtime.sendMessage({ op: 'restore', id: '${second.id}', activate: true }).then(() => true)`);
+    await settle();
+
     await evaluate(testPanel, "document.getElementById('btn-list').click(); true");
     await settle();
     await screenshot(testPanel, '4-list.png');

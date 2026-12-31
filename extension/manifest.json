@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "in-note",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Sticky notepads in Chrome's side panel: highlight, copy and cite from any page, export as Markdown.",
   "minimum_chrome_version": "116",
   "incognito": "not_allowed",
