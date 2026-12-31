@@ -1,6 +1,7 @@
 # in-note: Chrome side-panel notepad with highlight, copy and cite
 
 **Status:** spec v1.2: v1 built (`extension/`, 2026-12-20); spike and v1 automated results in §11
+**1.0.1 (2026-12-31):** emptied notepads go to the Trash (§4.4); "Delete forever" says that highlights stay (§3.1).
 **Goal (one sentence):** While reading any web page in Chrome, I can keep sticky-style notepads open in the side panel across tabs, send selected text into them (copy, cite, or highlight in yellow) and export them as Markdown.
 
 ---
@@ -68,7 +69,7 @@
 - **Read mode:** formatted notes. A quote ending in `(URL)` is a card with "— host ↗" linking to the source (only `http`, `https` and `mailto` addresses become links; others are shown as text). `==marks==` are yellow. Anything the renderer doesn't know (tables, HTML) is shown as plain text, never as markup. Clips arriving while you read appear right away. Double-click to switch to Edit.
 - **Edit mode:** the Markdown text editor (§4.5).
 - **List view:** all notepads as sticky cards (color, bold title, time, first line of text), most recently edited first. Clicking a card makes it active. Footer: **Back up all**, **Import…**, **Trash** (§6).
-- **Trash view:** deleted notepads with "Restore" and "Delete forever" (with confirmation). Items older than 30 days are purged when the extension starts.
+- **Trash view:** deleted notepads with "Restore" and "Delete forever" (with a confirmation that also says highlights on web pages are kept, D13). Items older than 30 days are purged when the extension starts.
 
 ---
 
@@ -104,7 +105,8 @@
 ### 4.4 New, switch, delete
 
 - **New notepad:** creates an empty notepad, makes it active, and focuses its editor.
-- **No empty piles:** a notepad left with no text and no typed title is discarded automatically when you switch away or create another one.
+- **No empty piles:** a notepad with no text and no typed title is cleared away automatically when you switch away or create another one. If it **never had text** it is discarded. If you **emptied it**, it goes to the Trash with the text it had just before, and the Undo snackbar appears: a note never disappears without a way back (D10).
+  - That text is kept as `clearedBody` until you leave the notepad, type or clip something new, or give it a title. Backups leave it out.
 - **Switch:** pick a card in List view. Clips then go to that notepad.
 - **Delete:** moves it to Trash (D10) and shows an Undo snackbar for 10 s. If it was the active notepad, the most recently edited remaining notepad becomes active. If none is left, the next clip creates a new one.
 
@@ -259,7 +261,8 @@ A backup can come from anyone, so Import treats it as hostile input:
 ```
 Notepad   { id, userTitle (typed, or null), pageTitle (source page, or null), color,
             createdAt (UTC ms), createdTz (IANA name), updatedAt,
-            body (Markdown string), rev, writer, deletedAt? }
+            body (Markdown string), rev, writer, deletedAt?,
+            clearedBody? (only while an untitled notepad is emptied, §4.4) }
 Highlight { id, exact, prefix, suffix, startHint, frameKey (null = top page),
             url, createdAt }                       stored as hl:<pageKey> → Highlight[]
 State     { activeId, colorCursor }                stored as state; notepads as np:<id>
@@ -423,7 +426,7 @@ Spike code: `extension/` (test build), `spike/check-in-chrome.mjs` (automated, `
 5. **New notepad** creates a new sticky with the next color and becomes the clip target. The previous one is still in List view, unchanged.
 6. The sticky header shows the bold title and the time (hours:minutes, system 12/24-hour setting, system time zone; date added when not today). The title defaults to the source page title and keeps a typed title.
 7. Export produces a `.md` file whose name, front matter and body match §6, and which opens correctly in a Markdown viewer.
-8. Deleting a notepad moves it to Trash. Restore brings it back intact.
+8. Deleting a notepad moves it to Trash. Restore brings it back intact. Emptying an untitled notepad and leaving it does the same.
 9. Install shows no permission warning. The extension is unavailable in Incognito.
 10. Restricted pages and PDFs behave as in §9, with a message and no silent failure.
 

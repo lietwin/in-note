@@ -10,8 +10,11 @@ import {
   isEmptyNotepad,
   isExpiredTrash,
   mergeSave,
+  moveToTrash,
   nextColor,
+  purgeQuestion,
   reconcile,
+  setBody,
   sortByEdited,
 } from '../extension/lib/notepads.js';
 
@@ -43,6 +46,45 @@ test('isEmptyNotepad: no text and no typed title', () => {
   assert.equal(isEmptyNotepad({ ...notepad, body: '  \n' }), true);
   assert.equal(isEmptyNotepad({ ...notepad, body: 'x' }), false);
   assert.equal(isEmptyNotepad({ ...notepad, userTitle: 'Mine' }), false);
+});
+
+test('setBody: an emptied notepad remembers the text it had, until there is text again', () => {
+  const notepad = createNotepad(base);
+  setBody(notepad, '');
+  assert.equal('clearedBody' in notepad, false, 'never had text');
+  setBody(notepad, 'Two hours of research');
+  setBody(notepad, ' \n');
+  assert.equal(notepad.body, ' \n');
+  assert.equal(notepad.clearedBody, 'Two hours of research');
+  setBody(notepad, '');
+  assert.equal(notepad.clearedBody, 'Two hours of research', 'a second empty save keeps it');
+  setBody(notepad, 'New start');
+  assert.equal('clearedBody' in notepad, false);
+});
+
+test('setBody: with a typed title nothing hidden is kept, because the notepad itself stays', () => {
+  const notepad = { ...createNotepad(base), userTitle: 'Thesis', body: 'text' };
+  setBody(notepad, '');
+  assert.equal('clearedBody' in notepad, false);
+});
+
+test('moveToTrash: an emptied notepad gets its text back, others only the date', () => {
+  const emptied = { ...createNotepad(base), body: 'text', rev: 3, writer: 'w' };
+  setBody(emptied, '');
+  moveToTrash(emptied, 5000);
+  assert.equal(emptied.body, 'text');
+  assert.equal(emptied.deletedAt, 5000);
+  assert.equal(emptied.rev, 4);
+  assert.equal('clearedBody' in emptied, false);
+  const normal = { ...createNotepad(base), body: 'text', rev: 3 };
+  moveToTrash(normal, 5000);
+  assert.deepEqual([normal.body, normal.rev, normal.deletedAt], ['text', 3, 5000]);
+});
+
+test('purgeQuestion names the notepad and says that highlights stay', () => {
+  const question = purgeQuestion({ ...createNotepad(base), userTitle: 'Mine' });
+  assert.match(question, /^Delete "Mine" forever\? This can't be undone\./);
+  assert.match(question, /Highlights .* are not deleted/);
 });
 
 test('nextColor cycles through the palette', () => {

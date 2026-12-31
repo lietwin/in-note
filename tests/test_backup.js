@@ -46,6 +46,12 @@ test('backupFilename uses local date and time', () => {
   assert.equal(backupFilename(NOW, TZ), 'in-note backup 2026-12-21 1532.zip');
 });
 
+test('buildBackup leaves out the text of a notepad that was just emptied', () => {
+  const emptied = notepad({ body: '', clearedBody: 'removed text' });
+  const files = buildBackup({ notepads: [emptied], highlights: {}, now: NOW, timeZone: TZ, extensionVersion: '1.0.1' });
+  assert.equal(files.some((file) => file.data.includes('removed text')), false);
+});
+
 test('buildBackup: JSON with everything, combined file, one .md per live notepad', () => {
   const live = notepad();
   const twin = notepad({ id: ID2, updatedAt: NOW - 120_000 });

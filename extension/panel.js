@@ -1,7 +1,7 @@
 // Side panel: the active sticky, the notepad list and the Trash (SPEC §3, §4, §6).
 // All writes go through the background worker (single writer); this page reads storage and
 // keeps the editor in step with it without losing typed text or clips (SPEC §4.5).
-import { COLORS, displayTitle, reconcile, sortByEdited, appendClip } from './lib/notepads.js';
+import { COLORS, displayTitle, purgeQuestion, reconcile, sortByEdited, appendClip } from './lib/notepads.js';
 import { clipSeparator } from './lib/text.js';
 import { formatFullTime, formatHeaderTime, systemTimeZone } from './lib/time.js';
 import { notepadFilename, notepadMarkdown } from './lib/export.js';
@@ -243,7 +243,7 @@ function trashItem(notepad) {
   purge.addEventListener(
     'click',
     guard(async () => {
-      if (confirm(`Delete "${displayTitle(notepad)}" forever? This can't be undone.`)) await op('purge', { id: notepad.id });
+      if (confirm(purgeQuestion(notepad))) await op('purge', { id: notepad.id });
     }),
   );
   row.append(restore, purge);
@@ -453,15 +453,26 @@ function switchActive(id) {
   scheduleRender();
 }
 
+/** Leaving a notepad you emptied moves it to the Trash (SPEC §4.4): say so and offer Undo. */
+async function offerUndoIfTrashed(id) {
+  if (!id) return;
+  const { [`np:${id}`]: left } = await chrome.storage.local.get(`np:${id}`);
+  if (left?.deletedAt) showUndo(`"${displayTitle(left)}" moved to Trash`, () => op('restore', { id, activate: true }));
+}
+
 async function openNotepad(id) {
   await save();
+  const left = activeId;
   await op('activate', { id });
+  if (left !== id) await offerUndoIfTrashed(left);
   setView('note');
 }
 
 async function newNotepad() {
   await save();
+  const left = activeId;
   await op('newNotepad');
+  await offerUndoIfTrashed(left);
   setView('note');
   el.notepad.focus();
 }
@@ -655,7 +666,7 @@ function wire() {
         const id = key.slice(3);
         if (newValue) notepads.set(id, newValue);
         else notepads.delete(id);
-        if (newValue && id === sync.id) applyRemote(newValue);
+        if (newValue && !newValue.deletedAt && id === sync.id) applyRemote(newValue);
         changed = true;
       } else if (key === 'state') {
         const next = newValue?.activeId ?? null;

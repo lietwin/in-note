@@ -12,7 +12,9 @@ import {
   isEmptyNotepad,
   isExpiredTrash,
   mergeSave,
+  moveToTrash,
   nextColor,
+  setBody,
   sortByEdited,
 } from './lib/notepads.js';
 import { systemTimeZone } from './lib/time.js';
@@ -78,7 +80,13 @@ async function allNotepads() {
 
 async function discardIfEmpty(id) {
   const notepad = await getNotepad(id);
-  if (notepad && !notepad.deletedAt && isEmptyNotepad(notepad)) await chrome.storage.local.remove(notepadKey(id));
+  if (!notepad || notepad.deletedAt || !isEmptyNotepad(notepad)) return;
+  if (!notepad.clearedBody) {
+    await chrome.storage.local.remove(notepadKey(id));
+    return;
+  }
+  moveToTrash(notepad, Date.now());
+  await putNotepad(notepad);
 }
 
 async function createActive(pageTitle) {
@@ -109,7 +117,7 @@ async function ensureActive(pageTitle) {
 
 async function clipInto(markdown, pageTitle) {
   const notepad = await ensureActive(pageTitle);
-  notepad.body = appendClip(notepad.body, markdown);
+  setBody(notepad, appendClip(notepad.body, markdown));
   if (!notepad.pageTitle && pageTitle) notepad.pageTitle = capTitle(pageTitle);
   notepad.rev += 1;
   notepad.writer = 'clip';
@@ -166,7 +174,7 @@ const OPS = {
     const notepad = await requireNotepad(id);
     const merged = mergeSave(notepad, { baseRev, baseBody, body });
     if (merged !== notepad.body) {
-      notepad.body = merged;
+      setBody(notepad, merged);
       notepad.updatedAt = Date.now();
     }
     notepad.rev += 1;
@@ -177,6 +185,7 @@ const OPS = {
   async setTitle({ id, title }) {
     const notepad = await requireNotepad(id);
     notepad.userTitle = capTitle(title);
+    if (notepad.userTitle) delete notepad.clearedBody;
     notepad.updatedAt = Date.now();
     await putNotepad(notepad);
   },
@@ -188,7 +197,7 @@ const OPS = {
   },
   async trash({ id }) {
     const notepad = await requireNotepad(id);
-    notepad.deletedAt = Date.now();
+    moveToTrash(notepad, Date.now());
     await putNotepad(notepad);
     const state = await getState();
     if (state.activeId !== id) return;

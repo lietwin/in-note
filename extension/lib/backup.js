@@ -66,7 +66,8 @@ export function buildBackup({ notepads, highlights, now, timeZone, extensionVers
     version: BACKUP_VERSION,
     exportedAt: isoWithOffset(now, timeZone),
     extensionVersion,
-    notepads: all,
+    // Without the text of a notepad you just emptied: the backup shows nothing you can't see.
+    notepads: all.map(({ clearedBody, ...notepad }) => notepad),
     highlights,
   };
   const taken = new Set();
